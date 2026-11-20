@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,12 +14,13 @@ import (
 )
 
 const (
-	addTimeCmd = "/addtime"
-	addManyCmd = "/addMany"
-	HelpCmd    = "/help"
-	StartCmd   = "/start"
-	InfoCmd    = "/info"
-	StatCmd    = "/stat"
+	addTimeCmd   = "/addtime"
+	addManyCmd   = "/addMany"
+	addSimplyCMD = "/addSimply"
+	HelpCmd      = "/help"
+	StartCmd     = "/start"
+	InfoCmd      = "/info"
+	StatCmd      = "/stat"
 )
 
 type Preparing struct {
@@ -28,6 +30,9 @@ type Preparing struct {
 
 	sleepTime time.Time
 	wakeTime  time.Time
+
+	daySleep string
+	dayWake  string
 
 	proposedSleepTime time.Time
 	proposedWakeTime  time.Time
@@ -60,6 +65,14 @@ func (p *Processor) doCmd(text string, chatID int64, userID int64) error {
 	p.mu.Unlock()
 
 	if isPreparing && text != addTimeCmd {
+		if pr.step == "sleep_time_simply" ||
+			pr.step == "sleep_time_all_simply" ||
+			pr.step == "wake_time_simply" ||
+			pr.step == "wake_time_all_simply" ||
+			pr.step == "confirm_simply" {
+			return p.addSimply(chatID, userID, text)
+		}
+
 		if pr.step == "add_times" || pr.step == "confirm_many" {
 			return p.addMany(chatID, userID, text)
 		}
@@ -75,6 +88,8 @@ func (p *Processor) doCmd(text string, chatID int64, userID int64) error {
 		return p.addTime(chatID, userID, text)
 	case addManyCmd:
 		return p.addMany(chatID, userID, text)
+	case addSimplyCMD:
+		return p.addSimply(chatID, userID, text)
 	case StatCmd:
 		return p.stat(userID, chatID, text)
 	case InfoCmd:
@@ -546,9 +561,6 @@ func (p *Processor) addMany(chatID, userID int64, text string) (err error) {
 
 		}
 
-		log.Print(pr.step)
-		log.Print(pr.mode)
-		log.Print(pr.records)
 		return p.showConfirmationMany(chatID, pr.records)
 	case "confirm_many":
 		if text == "addMany:no" {
@@ -591,6 +603,432 @@ func (p *Processor) addMany(chatID, userID int64, text string) (err error) {
 
 	default:
 		return p.tg.SendMessage(chatID, msgWrongTimes)
+	}
+}
+
+func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
+	defer func() { err = e.WrapIfErr("can't do command: save simply", err) }()
+
+	if strings.TrimSpace(text) == "/addSimply" {
+		p.mu.Lock()
+		p.preparing[userID] = Preparing{
+			userID: userID,
+			step:   "sleep_time_simply",
+			mode:   "create",
+		}
+		p.mu.Unlock()
+
+		keyboard := telegram.InlineKeyboardMarkup{
+			Keyboard: [][]telegram.InlineKeyboardButton{
+				{
+					{Text: "Сегодня", CallbackData: "addSimply:0"},
+					{Text: "Вчера", CallbackData: "addSimply:1"},
+					{Text: "Позавчера", CallbackData: "addSimply:2"},
+					{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+				},
+			},
+		}
+
+		return p.tg.SendMessageWithButton(chatID, msgSleepDay, keyboard)
+	}
+
+	p.mu.Lock()
+	pr, ok := p.preparing[userID]
+	p.mu.Unlock()
+
+	if !ok {
+		return p.tg.SendMessage(chatID, msgAddErr)
+	}
+
+	switch pr.step {
+	case "sleep_time_simply":
+		if pr.mode == "create" {
+			switch text {
+			case "addSimply:0":
+				label := time.Now().Format("02.01.2006")
+
+				pr.daySleep = label
+				pr.step = "sleep_time_all_simply"
+
+				p.setPreparing(userID, pr)
+
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+
+				return p.tg.SendMessageWithButton(chatID, msgSleepHour, keyboard)
+			case "addSimply:1":
+				label := time.Now().Format("02.01.2006")
+
+				dateTime, err := time.Parse("02.01.2006", label)
+				if err != nil {
+					return p.tg.SendMessage(chatID, msgWrongTime)
+				}
+
+				duration := 1 * 24 * time.Hour
+				newDate := dateTime.Add(-duration)
+
+				pr.daySleep = newDate.Format("02.01.2006")
+				pr.step = "sleep_time_all_simply"
+
+				p.setPreparing(userID, pr)
+
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+
+				return p.tg.SendMessageWithButton(chatID, msgSleepHour, keyboard)
+
+			case "addSimply:2":
+				label := time.Now().Format("02.01.2006")
+
+				dateTime, err := time.Parse("02.01.2006", label)
+				if err != nil {
+					return p.tg.SendMessage(chatID, msgWrongTime)
+				}
+
+				duration := 2 * 24 * time.Hour
+				newDate := dateTime.Add(-duration)
+
+				pr.daySleep = newDate.Format("02.01.2006")
+				pr.step = "sleep_time_all_simply"
+
+				p.setPreparing(userID, pr)
+
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+
+				return p.tg.SendMessageWithButton(chatID, msgSleepHour, keyboard)
+			case "addSimply:cancel":
+				p.mu.Lock()
+				delete(p.preparing, userID)
+				p.mu.Unlock()
+
+				return p.tg.SendMessage(chatID, msgCancelRecord)
+			default:
+				return p.tg.SendMessage(chatID, "Выбери кнопку выше")
+			}
+		}
+		return p.tg.SendMessage(chatID, msgUnknownCommand)
+	case "sleep_time_all_simply":
+		if pr.mode == "create" {
+			if text == "addSimply:cancel" {
+				p.mu.Lock()
+				delete(p.preparing, userID)
+				p.mu.Unlock()
+
+				return p.tg.SendMessage(chatID, msgCancelRecord)
+			}
+
+			hoursStr, minutesStr, ok := strings.Cut(text, ":")
+			if !ok {
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+			}
+
+			hoursInt, err := strconv.Atoi(hoursStr)
+			if err != nil {
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+			}
+
+			minutesInt, err := strconv.Atoi(minutesStr)
+			if err != nil {
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+			}
+
+			if minutesInt > 59 || hoursInt > 23 {
+				return p.tg.SendMessage(chatID, "На нашей планете максимальное время 23:59, чёт не так ввёл")
+			}
+
+			allSleepTime := pr.daySleep + " " + text
+
+			sleepTime, errorMessage := parseUserTime(allSleepTime)
+			if errorMessage != "" {
+				return p.tg.SendMessage(chatID, errorMessage)
+			}
+
+			pr.sleepTime = sleepTime
+			pr.step = "wake_time_simply"
+
+			p.setPreparing(userID, pr)
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Сегодня", CallbackData: "addSimply:0"},
+						{Text: "Вчера", CallbackData: "addSimply:1"},
+						{Text: "Позавчера", CallbackData: "addSimply:2"},
+						{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+					},
+				},
+			}
+
+			return p.tg.SendMessageWithButton(chatID, msgWakeDay, keyboard)
+		}
+		return p.tg.SendMessage(chatID, msgUnknownCommand)
+
+	case "wake_time_simply":
+		if pr.mode == "create" {
+			switch text {
+			case "addSimply:0":
+				timeWake := time.Now()
+
+				if timeWake.Sub(pr.sleepTime) > 24*time.Hour {
+					return p.tg.SendMessage(chatID, "Не верю что ты спал больше суток, проверь выбор дня")
+				}
+
+				if !timeWake.After(pr.sleepTime) {
+					return p.tg.SendMessage(chatID, msgWrongTime)
+				}
+
+				dayWake := timeWake.Format("02.01.2006")
+
+				pr.dayWake = dayWake
+				pr.step = "wake_time_all_simply"
+
+				p.setPreparing(userID, pr)
+
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+
+				return p.tg.SendMessageWithButton(chatID, msgWakeHour, keyboard)
+			case "addSimply:1":
+				duration := 1 * 24 * time.Hour
+
+				timeWake := time.Now().Add(-duration)
+
+				if timeWake.Sub(pr.sleepTime) > 24*time.Hour {
+					return p.tg.SendMessage(chatID, "Не верю что ты спал больше суток, проверь выбор дня")
+				}
+
+				if !timeWake.After(pr.sleepTime) {
+					return p.tg.SendMessage(chatID, "Ты не мог проснуться позже чем уснул, попробуй заново")
+				}
+
+				dayWake := timeWake.Format("02.01.2006")
+
+				pr.dayWake = dayWake
+				pr.step = "wake_time_all_simply"
+
+				p.setPreparing(userID, pr)
+
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+
+				return p.tg.SendMessageWithButton(chatID, msgWakeHour, keyboard)
+			case "addSimply:2":
+				duration := 2 * 24 * time.Hour
+
+				timeWake := time.Now().Add(-duration)
+
+				if timeWake.Sub(pr.sleepTime) > 24*time.Hour {
+					return p.tg.SendMessage(chatID, "Не верю что ты спал больше суток, проверь выбор дня")
+				}
+
+				if !timeWake.After(pr.sleepTime) {
+					return p.tg.SendMessage(chatID, msgWrongTime)
+				}
+
+				dayWake := timeWake.Format("02.01.2006")
+
+				pr.dayWake = dayWake
+				pr.step = "wake_time_all_simply"
+
+				p.setPreparing(userID, pr)
+
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+
+				return p.tg.SendMessageWithButton(chatID, msgWakeHour, keyboard)
+			case "addSimply:cancel":
+				p.mu.Lock()
+				delete(p.preparing, userID)
+				p.mu.Unlock()
+
+				return p.tg.SendMessage(chatID, msgCancelRecord)
+			default:
+				return p.tg.SendMessage(chatID, "Выбери кнопку выше")
+			}
+		}
+		return p.tg.SendMessage(chatID, msgUnknownCommand)
+
+	case "wake_time_all_simply":
+		if pr.mode == "create" {
+			if text == "addSimply:cancel" {
+				p.mu.Lock()
+				delete(p.preparing, userID)
+				p.mu.Unlock()
+
+				return p.tg.SendMessage(chatID, msgCancelRecord)
+			}
+
+			hoursStr, minutesStr, ok := strings.Cut(text, ":")
+			if !ok {
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+			}
+
+			hoursInt, err := strconv.Atoi(hoursStr)
+			if err != nil {
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+			}
+
+			minutesInt, err := strconv.Atoi(minutesStr)
+			if err != nil {
+				keyboard := telegram.InlineKeyboardMarkup{
+					Keyboard: [][]telegram.InlineKeyboardButton{
+						{
+							{Text: "Отменить запись", CallbackData: "addSimply:cancel"},
+						},
+					},
+				}
+				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+			}
+
+			if minutesInt > 59 || hoursInt > 23 {
+				return p.tg.SendMessage(chatID, "На нашей планете максимальное время 23:59, чёт не так ввёл")
+			}
+
+			allWakeTime := pr.dayWake + " " + text
+
+			wakeTime, errorMessage := parseUserTime(allWakeTime)
+			if errorMessage != "" {
+				return p.tg.SendMessage(chatID, errorMessage)
+			}
+
+			errorMessage = validateSleepInterval(pr.sleepTime, wakeTime)
+			if errorMessage != "" {
+				p.tg.SendMessage(chatID, errorMessage)
+			}
+
+			pr.wakeTime = wakeTime
+			pr.step = "confirm_simply"
+
+			p.setPreparing(userID, pr)
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Да", CallbackData: "addSimply:ok"},
+						{Text: "Нет", CallbackData: "addSimply:no"},
+					},
+				},
+			}
+
+			duration := pr.wakeTime.Sub(pr.sleepTime)
+
+			summary := fmt.Sprintf(
+				"Сохранить запись: %s - %s?\nПродолжительность сна : %d ч %d мин.",
+				pr.sleepTime.Format("02.01.2006 15:04"),
+				pr.wakeTime.Format("02.01.2006 15:04"),
+				int(duration.Hours()),
+				int(duration.Minutes())%60,
+			)
+			return p.tg.SendMessageWithButton(chatID, summary, keyboard)
+		}
+		return p.tg.SendMessage(chatID, msgUnknownCommand)
+
+	case "confirm_simply":
+		if pr.mode == "create" {
+			if text == "addSimply:no" {
+				p.mu.Lock()
+				delete(p.preparing, userID)
+				p.mu.Unlock()
+
+				return p.tg.SendMessage(chatID, msgCancelRecord)
+			} else if text == "addSimply:ok" {
+				sleepTime := pr.sleepTime
+				wakeTime := pr.wakeTime
+
+				record := storage.SleepRecord{
+					UserID:       userID,
+					FellAsleepAT: sleepTime,
+					WokeUpAt:     wakeTime,
+				}
+
+				if err := p.storage.SaveRecord(context.Background(), &record); err != nil {
+					return err
+				}
+
+				p.mu.Lock()
+				delete(p.preparing, userID)
+				p.mu.Unlock()
+
+				duration := wakeTime.Sub(sleepTime)
+				return p.tg.SendMessage(chatID, fmt.Sprintf(
+					"Сохранил ✅\n\nПродолжительность сна: %d ч %d мин.",
+					int(duration.Hours()),
+					int(duration.Minutes())%60,
+				))
+
+			} else {
+				return p.tg.SendMessage(chatID, "Выбери действие кнопкой выше")
+			}
+		}
+		return p.tg.SendMessage(chatID, msgUnknownCommand)
+	default:
+		return p.tg.SendMessage(chatID, msgWrongTime)
 	}
 }
 
