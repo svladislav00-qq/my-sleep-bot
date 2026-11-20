@@ -11,6 +11,7 @@ type Storage interface {
 	EditRecord(ctx context.Context, record *SleepRecord) error
 	RemoveRecord(ctx context.Context, userID, recordID int64) error
 	GetRecords(ctx context.Context, userID int64, from, to time.Time) ([]SleepRecord, error)
+	SaveRecords(ctx context.Context, records []SleepRecord) error
 }
 
 var ErrNoSavedTime = errors.New("no time saved")

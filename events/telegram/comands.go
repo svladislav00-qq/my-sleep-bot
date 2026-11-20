@@ -14,6 +14,7 @@ import (
 
 const (
 	addTimeCmd = "/addtime"
+	addManyCmd = "/addMany"
 	HelpCmd    = "/help"
 	StartCmd   = "/start"
 	InfoCmd    = "/info"
@@ -30,6 +31,13 @@ type Preparing struct {
 
 	proposedSleepTime time.Time
 	proposedWakeTime  time.Time
+
+	records []manyTime
+}
+
+type manyTime struct {
+	sleepTime time.Time
+	wakeTime  time.Time
 }
 
 type PreparingStat struct {
@@ -47,20 +55,26 @@ func (p *Processor) doCmd(text string, chatID int64, userID int64) error {
 	log.Printf("got new command '%s' from user_id = '%d'", text, userID)
 
 	p.mu.Lock()
-	_, isPreparing := p.preparing[userID]
+	pr, isPreparing := p.preparing[userID]
 	_, isPreparingStat := p.preparingStat[userID]
 	p.mu.Unlock()
 
 	if isPreparing && text != addTimeCmd {
+		if pr.step == "add_times" || pr.step == "confirm_many" {
+			return p.addMany(chatID, userID, text)
+		}
 		return p.addTime(chatID, userID, text)
 	}
 
 	if isPreparingStat && text != StatCmd {
 		return p.stat(userID, chatID, text)
 	}
+
 	switch text {
 	case addTimeCmd:
 		return p.addTime(chatID, userID, text)
+	case addManyCmd:
+		return p.addMany(chatID, userID, text)
 	case StatCmd:
 		return p.stat(userID, chatID, text)
 	case InfoCmd:
@@ -476,6 +490,110 @@ func (p *Processor) handleChoseEdit(chatID, userID int64, text string, pr Prepar
 	}
 }
 
+func (p *Processor) addMany(chatID, userID int64, text string) (err error) {
+	defer func() { err = e.WrapIfErr("can't do command: save many", err) }()
+
+	if strings.TrimSpace(text) == "/addMany" {
+		p.mu.Lock()
+		p.preparing[userID] = Preparing{
+			userID:  userID,
+			step:    "add_times",
+			mode:    "create",
+			records: make([]manyTime, 0),
+		}
+		p.mu.Unlock()
+
+		keyboard := telegram.InlineKeyboardMarkup{
+			Keyboard: [][]telegram.InlineKeyboardButton{
+				{
+					{Text: "Отменить запись", CallbackData: "addMany:cancel"},
+				},
+			},
+		}
+
+		return p.tg.SendMessageWithButton(chatID, msgAddMany, keyboard)
+	}
+
+	p.mu.Lock()
+	pr, ok := p.preparing[userID]
+	p.mu.Unlock()
+
+	if !ok {
+		return p.tg.SendMessage(chatID, msgAddErr)
+	}
+
+	switch pr.step {
+	case "add_times":
+		if text == "addMany:cancel" {
+			p.mu.Lock()
+			delete(p.preparing, userID)
+			p.mu.Unlock()
+
+			return p.tg.SendMessage(chatID, msgCancelRecord)
+		}
+
+		if pr.mode == "create" {
+
+			records, msgError := parseSleepRecords(text)
+			if msgError != nil {
+				return p.tg.SendMessage(chatID, msgError.Error())
+			}
+
+			pr.step = "confirm_many"
+			pr.records = records
+
+			p.setPreparing(userID, pr)
+
+		}
+
+		log.Print(pr.step)
+		log.Print(pr.mode)
+		log.Print(pr.records)
+		return p.showConfirmationMany(chatID, pr.records)
+	case "confirm_many":
+		if text == "addMany:no" {
+			p.mu.Lock()
+			delete(p.preparing, userID)
+			p.mu.Unlock()
+
+			return p.tg.SendMessage(chatID, msgCancelRecord)
+		}
+
+		if text != "addMany:ok" {
+			return p.tg.SendMessage(chatID, "Выбери действие кнопкой выше")
+		}
+
+		var summary strings.Builder
+		summary.WriteString("Сохранил эти периоды сна:\n")
+
+		records := make([]storage.SleepRecord, 0, len(pr.records))
+
+		for i, record := range pr.records {
+			records = append(records, storage.SleepRecord{
+				UserID:       userID,
+				FellAsleepAT: record.sleepTime,
+				WokeUpAt:     record.wakeTime,
+			})
+
+			period := fmt.Sprintf("%d. %s - %s\n", i+1, record.sleepTime.Format(layout), record.wakeTime.Format(layout))
+			summary.WriteString(period)
+		}
+
+		if err := p.storage.SaveRecords(context.Background(), records); err != nil {
+			return err
+		}
+
+		p.mu.Lock()
+		delete(p.preparing, userID)
+		p.mu.Unlock()
+
+		return p.tg.SendMessage(chatID, summary.String())
+
+	default:
+		return p.tg.SendMessage(chatID, msgWrongTimes)
+	}
+}
+
 func (p *Processor) stat(userID, chatID int64, text string) (err error) {
 	defer func() { err = e.WrapIfErr("can't do command: view stat", err) }()
 
@@ -524,6 +642,7 @@ func (p *Processor) stat(userID, chatID int64, text string) (err error) {
 
 		p.mu.Lock()
 		delete(p.preparingStat, userID)
+		p.mu.Unlock()
 
 		if len(records) == 0 {
 			return p.tg.SendMessage(chatID, msgNoRecords)
@@ -586,6 +705,42 @@ func (p *Processor) showConfirmation(chatID int64, sleepTime, wakeTime time.Time
 		int(duration.Minutes())%60,
 	)
 	return p.tg.SendMessageWithButton(chatID, summary, keyboard)
+}
+
+func (p *Processor) showConfirmationMany(chatID int64, records []manyTime) error {
+	var summary strings.Builder
+	summary.WriteString("Проверь запись:\n")
+
+	for i, record := range records {
+		duration := record.wakeTime.Sub(record.sleepTime)
+		maxSleepDuration := 14 * time.Hour
+
+		if duration > maxSleepDuration {
+			return p.tg.SendMessage(chatID, msgBadDuration)
+		}
+
+		periods := fmt.Sprintf(
+			"%d. %s - %s. Продолжительность сна: %d ч %d мин.\n",
+			i+1,
+			record.sleepTime.Format(layout),
+			record.wakeTime.Format(layout),
+			int(duration.Hours()),
+			int(duration.Minutes())%60,
+		)
+
+		summary.WriteString(periods)
+	}
+
+	summary.WriteString("\nВсё верно?")
+	keyboard := telegram.InlineKeyboardMarkup{
+		Keyboard: [][]telegram.InlineKeyboardButton{
+			{
+				{Text: "Да", CallbackData: "addMany:ok"},
+				{Text: "Нет", CallbackData: "addMany:no"},
+			},
+		},
+	}
+	return p.tg.SendMessageWithButton(chatID, summary.String(), keyboard)
 }
 
 func statPeriod(text string, now time.Time) (time.Time, time.Time, bool) {
@@ -675,4 +830,49 @@ func editInputKeyboard() telegram.InlineKeyboardMarkup {
 			},
 		},
 	}
+}
+
+func parseSleepRecords(input string) ([]manyTime, error) {
+	records := strings.Split(input, ",")
+
+	res := []manyTime{}
+
+	for i, record := range records {
+		record = strings.TrimSpace(record)
+
+		dates := strings.SplitN(record, "-", 2)
+
+		if len(dates) != 2 {
+			return nil, fmt.Errorf("Не все даты введены в нужном формате")
+		}
+
+		start := strings.TrimSpace(dates[0])
+		end := strings.TrimSpace(dates[1])
+		if start == "" || end == "" {
+			return nil, fmt.Errorf("%d. %s или %s не могут быть пустыми", i+1, start, end)
+		}
+
+		startTime, err := time.ParseInLocation(layout, strings.TrimRight(dates[0], " "), time.Local)
+		if err != nil {
+			return nil, fmt.Errorf("%d. Не удалось прочитать время: %w", i+1, err)
+		}
+
+		endTime, err := time.ParseInLocation(layout, strings.TrimSpace(dates[1]), time.Local)
+		if err != nil {
+			return nil, fmt.Errorf("%d. Не удалось прочитать время: %w", i+1, err)
+		}
+
+		if !endTime.After(startTime) {
+			return nil, fmt.Errorf("%d. %s - %s время пробуждения должно быть после времени отхода ко сну", i, startTime.Format(layout), endTime.Format(layout))
+		}
+
+		sleepRecord := manyTime{
+			sleepTime: startTime,
+			wakeTime:  endTime,
+		}
+
+		res = append(res, sleepRecord)
+	}
+
+	return res, nil
 }

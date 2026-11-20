@@ -131,3 +131,41 @@ func (s *Storage) Init(ctx context.Context) error {
 
 	return nil
 }
+
+func (s *Storage) SaveRecords(ctx context.Context, records []storage.SleepRecord) error {
+	if len(records) == 0 {
+		return fmt.Errorf("records can't be empty")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+
+	defer tx.Rollback()
+
+	query := `INSERT INTO records (user_id, fell_sleep, woke_up) 
+	VALUES ($1, $2, $3)
+	RETURNING id
+	`
+
+	for _, record := range records {
+		_, err := tx.ExecContext(
+			ctx,
+			query,
+			record.UserID,
+			record.FellAsleepAT,
+			record.WokeUpAt,
+		)
+
+		if err != nil {
+			return fmt.Errorf("save sleep record: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+
+	return nil
+}
