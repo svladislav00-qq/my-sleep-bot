@@ -14,7 +14,35 @@ type Storage interface {
 	SaveRecords(ctx context.Context, records []SleepRecord) error
 }
 
-var ErrNoSavedTime = errors.New("no time saved")
+type StorageReminder interface {
+	CreateReminder(ctx context.Context, reminder *Reminder) error
+	GetReminders(ctx context.Context, userID int64) ([]Reminder, error)
+	UpdateReminder(ctx context.Context, userID int64, reminder *Reminder) error
+	DeleteReminder(ctx context.Context, userID, reminderID int64) error
+	GetDueReminders(ctx context.Context) ([]Reminder, error)
+}
+
+type UserStorage interface {
+	CreateUser(ctx context.Context, user *User) error
+	GetUser(ctx context.Context, id int64) (*User, error)
+	DeleteUser(ctx context.Context, id int64) error
+	UpdateUser(ctx context.Context, id int64, newTimeZone string) error
+}
+
+type Reminder struct {
+	ID         int64
+	UserID     int64
+	LocalTime  time.Time
+	Enabled    bool
+	NextRunAt  time.Time
+	LastSentAt *time.Time
+	CreatedAt  time.Time
+}
+
+type User struct {
+	ID       int64
+	TimeZone string
+}
 
 type SleepRecord struct {
 	ID           int64
@@ -22,3 +50,5 @@ type SleepRecord struct {
 	FellAsleepAT time.Time
 	WokeUpAt     time.Time
 }
+
+var ErrNoSavedTime = errors.New("no time saved")
