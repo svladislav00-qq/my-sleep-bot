@@ -9,7 +9,8 @@ CREATE TABLE reminders (
 
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     last_sent_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    locked_until TIMESTAMPTZ
 );
 
 CREATE INDEX idx_reminders_next_run

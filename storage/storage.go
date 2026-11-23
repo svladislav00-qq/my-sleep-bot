@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 )
@@ -29,14 +30,22 @@ type UserStorage interface {
 	UpdateUser(ctx context.Context, id int64, newTimeZone string) error
 }
 
+type DBTX interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	BeginTX(ctx context.Context)
+}
+
 type Reminder struct {
-	ID         int64
-	UserID     int64
-	LocalTime  time.Time
-	Enabled    bool
-	NextRunAt  time.Time
-	LastSentAt *time.Time
-	CreatedAt  time.Time
+	ID          int64
+	UserID      int64
+	LocalTime   time.Time
+	Enabled     bool
+	NextRunAt   time.Time
+	LastSentAt  *time.Time
+	CreatedAt   time.Time
+	LockedUntil *time.Time
 }
 
 type User struct {

@@ -27,7 +27,7 @@ func main() {
 		log.Fatal("TELEGRAM_TOKEN not set")
 	}
 
-	s, err := postgres.New(dbURL)
+	s, err := postgres.NewRecordRepo(dbURL)
 	if err != nil {
 		log.Fatal("can't connect to storage: ", err)
 	}
@@ -48,5 +48,5 @@ func main() {
 	if err := consumer.Start(); err != nil {
 		log.Fatal("service is stopped", err)
 	}
-
+	// TODO: Realize notification service and con to db
 }

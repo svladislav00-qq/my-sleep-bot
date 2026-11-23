@@ -14,7 +14,7 @@ type Storage struct {
 	db *sql.DB
 }
 
-func New(dsn string) (*Storage, error) {
+func NewRecordRepo(dsn string) (*Storage, error) {
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("can't open database: %w", err)
