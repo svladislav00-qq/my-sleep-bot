@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -39,12 +40,17 @@ type DBTX interface {
 type Reminder struct {
 	ID          int64
 	UserID      int64
-	LocalTime   time.Time
+	LocalTime   LocalTime
 	Enabled     bool
 	NextRunAt   time.Time
 	LastSentAt  *time.Time
 	CreatedAt   time.Time
 	LockedUntil *time.Time
+}
+
+type LocalTime struct {
+	Hour   int
+	Minute int
 }
 
 type User struct {
@@ -60,3 +66,19 @@ type SleepRecord struct {
 }
 
 var ErrNoSavedTime = errors.New("no time saved")
+
+func (t LocalTime) String() string {
+	return fmt.Sprintf("%02d:%02d", t.Hour, t.Minute)
+}
+
+func ParseLocalTime(value string) (LocalTime, error) {
+	parsed, err := time.Parse("15:04:05", value)
+	if err != nil {
+		return LocalTime{}, err
+	}
+
+	return LocalTime{
+		Hour:   parsed.Hour(),
+		Minute: parsed.Minute(),
+	}, nil
+}

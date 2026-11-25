@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"log"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,15 +53,21 @@ func TestUpdateReminderSuccess(t *testing.T) {
 	}
 
 	reminder1 := &storage.Reminder{
-		UserID:    1,
-		LocalTime: makeLocalTime(10, 0),
-		Enabled:   true,
+		UserID: 1,
+		LocalTime: storage.LocalTime{
+			Hour:   10,
+			Minute: 00,
+		},
+		Enabled: true,
 	}
 
 	reminder2 := &storage.Reminder{
-		UserID:    1,
-		LocalTime: makeLocalTime(12, 0),
-		Enabled:   true,
+		UserID: 1,
+		LocalTime: storage.LocalTime{
+			Hour:   12,
+			Minute: 00,
+		},
+		Enabled: true,
 	}
 
 	if err := env.ReminderDB.CreateReminder(ctx, env.DB, reminder1); err != nil {
@@ -80,7 +87,7 @@ func TestUpdateReminderSuccess(t *testing.T) {
 		log.Print("old nextRunAt: ", oldReminder.NextRunAt)
 	}
 
-	err = env.ReminderService.UpdateReminder(ctx, "Europe/Amsterdam", user.ID)
+	err = env.ReminderService.UpdateUser(ctx, "Europe/Amsterdam", user.ID)
 	if err != nil {
 		t.Fatalf("failed to update reminder: %v", err)
 	}
@@ -108,12 +115,12 @@ func TestUpdateReminderSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if reminders[0].LocalTime.Hour() != 10 {
-		t.Errorf("expected LocalTime 10:00, got %s", reminders[0].LocalTime.Format("15:04"))
+	if reminders[0].LocalTime.Hour != 10 {
+		t.Errorf("expected LocalTime 10:00, got %s", reminders[0].LocalTime)
 	}
 
-	if reminders[1].LocalTime.Hour() != 12 {
-		t.Errorf("expected LocalTime 12:00, got %s", reminders[1].LocalTime.Format("15:04"))
+	if reminders[1].LocalTime.Hour != 12 {
+		t.Errorf("expected LocalTime 12:00, got %s", reminders[1].LocalTime)
 	}
 
 	nextRun := reminders[0].NextRunAt.In(loc)
@@ -157,9 +164,12 @@ func TestUpdateReminderTransactionError(t *testing.T) {
 	}
 
 	reminder1 := &storage.Reminder{
-		UserID:    1,
-		LocalTime: makeLocalTime(10, 0),
-		Enabled:   true,
+		UserID: 1,
+		LocalTime: storage.LocalTime{
+			Hour:   10,
+			Minute: 00,
+		},
+		Enabled: true,
 	}
 
 	if err := env.ReminderDB.CreateReminder(ctx, env.DB, reminder1); err != nil {
@@ -174,10 +184,10 @@ func TestUpdateReminderTransactionError(t *testing.T) {
 		END;
 		$$ LANGUAGE plpgsql;
 
-		CREATE TRIGGER reject_file_insert_trigger
+		CREATE TRIGGER reject_reminder_update_trigger
 		BEFORE UPDATE ON reminders
 		FOR EACH ROW
-		EXECUTE FUNCTION reject_file_insert();
+		EXECUTE FUNCTION reject_reminder_update();
 		`
 
 	if _, err := env.DB.Exec(triggerSQL); err != nil {
@@ -186,13 +196,13 @@ func TestUpdateReminderTransactionError(t *testing.T) {
 
 	t.Cleanup(func() {
 		if _, err := env.DB.Exec(
-			"DROP TRIGGER IF EXISTS reject_file_insert_trigger ON reminders",
+			"DROP TRIGGER IF EXISTS reject_reminder_update_trigger ON reminders",
 		); err != nil {
 			t.Errorf("failed to drop trigger: %v", err)
 		}
 
 		if _, err := env.DB.Exec(
-			"DROP FUNCTION IF EXISTS reject_file_insert()",
+			"DROP FUNCTION IF EXISTS reject_reminder_update()",
 		); err != nil {
 			t.Errorf("failed to drop function: %v", err)
 		}
@@ -205,7 +215,7 @@ func TestUpdateReminderTransactionError(t *testing.T) {
 
 	origNextRun := origReminders[0].NextRunAt
 
-	err = env.ReminderService.UpdateReminder(ctx, "Europe/Amsterdam", testUser.ID)
+	err = env.ReminderService.UpdateUser(ctx, "Europe/Amsterdam", testUser.ID)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -258,9 +268,9 @@ func TestUpdateReminderWithoutReminder(t *testing.T) {
 		t.Fatalf("failed to get user: %v", err)
 	}
 
-	oltTZ := oldUser.TimeZone
+	oldTZ := oldUser.TimeZone
 
-	if err := env.ReminderService.UpdateReminder(ctx, "Europe/Amsterdam", testUser.ID); err != nil {
+	if err := env.ReminderService.UpdateUser(ctx, "Europe/Amsterdam", testUser.ID); err != nil {
 		t.Fatalf("failed to change time zone: %v", err)
 	}
 
@@ -271,8 +281,8 @@ func TestUpdateReminderWithoutReminder(t *testing.T) {
 
 	newTZ := updatedUser.TimeZone
 
-	if oltTZ == newTZ {
-		t.Fatalf("expected %s, got %s", oltTZ, newTZ)
+	if oldTZ == newTZ {
+		t.Fatalf("expected %s, got %s", oldTZ, newTZ)
 	}
 
 	reminders, err := env.ReminderDB.GetReminders(ctx, env.DB, testUser.ID)
@@ -285,6 +295,142 @@ func TestUpdateReminderWithoutReminder(t *testing.T) {
 	}
 }
 
-func makeLocalTime(hour, minute int) time.Time {
-	return time.Date(0, 1, 1, hour, minute, 0, 0, time.UTC)
+func TestCreteUserSuccess(t *testing.T) {
+	env := setupTestEnvironment(t)
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+
+		if err := env.UserDB.DeleteUser(cleanupCtx, env.DB, 1); err != nil {
+			t.Errorf("failed to delete test user : %v", err)
+		}
+	})
+
+	testUser := &storage.User{
+		ID:       1,
+		TimeZone: "Europe/Moscow",
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := env.UserDB.CreateUser(ctx, env.DB, testUser); err != nil {
+		t.Fatalf("failed to create user: %v", err)
+	}
+
+	user, err := env.UserDB.GetUser(ctx, env.DB, testUser.ID)
+	if err != nil {
+		t.Fatalf("failed to get user: %v", err)
+	}
+
+	if user.TimeZone != testUser.TimeZone {
+		t.Fatalf("want %s, got %s", testUser.TimeZone, user.TimeZone)
+	}
+
+	if user.ID != testUser.ID {
+		t.Fatalf("want %d, got %d", testUser.ID, user.ID)
+	}
+}
+
+func TestCreateUserError(t *testing.T) {
+	env := setupTestEnvironment(t)
+
+	testUser := &storage.User{
+		ID:       1,
+		TimeZone: "Europe/Moscow",
+	}
+
+	// t.Cleanup(func() {
+	// 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// 	defer cleanupCancel()
+
+	// 	if err := env.UserDB.DeleteUser(cleanupCtx, env.DB, 1); err != nil {
+	// 		t.Errorf("failed to delete test user : %v", err)
+	// 	}
+	// })
+
+	triggerSQL := `
+		CREATE OR REPLACE FUNCTION reject_user_insert()
+		RETURNS TRIGGER AS $$
+		BEGIN
+    		RAISE EXCEPTION 'simulated database error';
+		END;
+		$$ LANGUAGE plpgsql;
+
+		CREATE TRIGGER reject_user_insert_trigger
+		BEFORE INSERT ON users
+		FOR EACH ROW
+		EXECUTE FUNCTION reject_user_insert();
+		`
+
+	if _, err := env.DB.Exec(triggerSQL); err != nil {
+		t.Fatalf("failed to create trigger: %v", err)
+	}
+
+	t.Cleanup(func() {
+		if _, err := env.DB.Exec(
+			"DROP TRIGGER IF EXISTS reject_user_insert_trigger ON users",
+		); err != nil {
+			t.Errorf("failed to drop trigger: %v", err)
+		}
+
+		if _, err := env.DB.Exec(
+			"DROP FUNCTION IF EXISTS reject_user_insert()",
+		); err != nil {
+			t.Errorf("failed to drop function: %v", err)
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := env.UserDB.CreateUser(ctx, env.DB, testUser); err == nil {
+		t.Fatal("want error, got nil")
+	} else if !strings.Contains(err.Error(), "simulated database error") {
+		t.Fatalf("expected simulated database error, got: %v", err)
+	}
+}
+
+func TestCreateUserDuplicate(t *testing.T) {
+	env := setupTestEnvironment(t)
+
+	testUser1 := &storage.User{
+		ID:       1,
+		TimeZone: "Europe/Moscow",
+	}
+
+	testUser2 := &storage.User{
+		ID:       1,
+		TimeZone: "Europe/Moscow",
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+
+		if err := env.UserDB.DeleteUser(cleanupCtx, env.DB, 1); err != nil {
+			t.Errorf("failed to delete test user : %v", err)
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := env.UserDB.CreateUser(ctx, env.DB, testUser1); err != nil {
+		t.Fatalf("failed to create first test user: %v", err)
+	}
+
+	if err := env.UserDB.CreateUser(ctx, env.DB, testUser2); err == nil {
+		t.Fatal("expected err, got nil")
+	}
+
+	user, err := env.UserDB.GetUser(ctx, env.DB, 1)
+	if err != nil {
+		t.Fatalf("failed to get user: %v", err)
+	}
+
+	if user.TimeZone != testUser1.TimeZone {
+		t.Fatalf("expected timezone %s, got %s", testUser1.TimeZone, user.TimeZone)
+	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"github.com/svladilsav00-qq/my-sleep-bot/storage"
 )
@@ -22,7 +21,7 @@ func (s *ReminderRepository) CreateReminder(ctx context.Context, db storage.DBTX
 		RETURNING id
 	`
 
-	row := db.QueryRowContext(ctx, q, reminder.UserID, reminder.LocalTime, reminder.NextRunAt)
+	row := db.QueryRowContext(ctx, q, reminder.UserID, reminder.LocalTime.String(), reminder.NextRunAt)
 
 	if err := row.Scan(&reminder.ID); err != nil {
 		return fmt.Errorf("can't check id for new reminder: %w", err)
@@ -54,12 +53,10 @@ func (s *ReminderRepository) GetReminders(ctx context.Context, db storage.DBTX, 
 			return nil, fmt.Errorf("can't get reminder: %w", err)
 		}
 
-		parsedTime, err := time.Parse("15:04:05", localTime)
+		reminder.LocalTime, err = storage.ParseLocalTime(localTime)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse local time: %w", err)
 		}
-
-		reminder.LocalTime = parsedTime
 
 		reminders = append(reminders, reminder)
 	}
