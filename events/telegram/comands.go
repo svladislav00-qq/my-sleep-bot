@@ -54,7 +54,7 @@ const layout = "02.01.2006 15:04"
 
 var userLocation = time.FixedZone("MSK", 3*60*60)
 
-func (p *Processor) doCmd(text string, chatID int64, userID int64) error {
+func (p *Processor) doCmd(ctx context.Context, text string, chatID int64, userID int64) error {
 	text = strings.TrimSpace(text)
 
 	log.Printf("got new command '%s' from user_id = '%d'", text, userID)
@@ -70,40 +70,40 @@ func (p *Processor) doCmd(text string, chatID int64, userID int64) error {
 			pr.step == "wake_time_simply" ||
 			pr.step == "wake_time_all_simply" ||
 			pr.step == "confirm_simply" {
-			return p.addSimply(chatID, userID, text)
+			return p.addSimply(ctx, chatID, userID, text)
 		}
 
 		if pr.step == "add_times" || pr.step == "confirm_many" {
-			return p.addMany(chatID, userID, text)
+			return p.addMany(ctx, chatID, userID, text)
 		}
-		return p.addTime(chatID, userID, text)
+		return p.addTime(ctx, chatID, userID, text)
 	}
 
 	if isPreparingStat && text != StatCmd {
-		return p.stat(userID, chatID, text)
+		return p.stat(ctx, userID, chatID, text)
 	}
 
 	switch text {
 	case addTimeCmd:
-		return p.addTime(chatID, userID, text)
+		return p.addTime(ctx, chatID, userID, text)
 	case addManyCmd:
-		return p.addMany(chatID, userID, text)
+		return p.addMany(ctx, chatID, userID, text)
 	case addSimplyCMD:
-		return p.addSimply(chatID, userID, text)
+		return p.addSimply(ctx, chatID, userID, text)
 	case StatCmd:
-		return p.stat(userID, chatID, text)
+		return p.stat(ctx, userID, chatID, text)
 	case InfoCmd:
-		return p.sendInfo(chatID)
+		return p.sendInfo(ctx, chatID)
 	case StartCmd:
-		return p.sendHello(chatID)
+		return p.sendHello(ctx, chatID)
 	case HelpCmd:
-		return p.sendHelp(chatID)
+		return p.sendHelp(ctx, chatID)
 	default:
-		return p.tg.SendMessage(chatID, msgUnknownCommand)
+		return p.tg.SendMessage(ctx, chatID, msgUnknownCommand)
 	}
 }
 
-func (p *Processor) addTime(chatID int64, userID int64, text string) (err error) {
+func (p *Processor) addTime(ctx context.Context, chatID int64, userID int64, text string) (err error) {
 	defer func() { err = e.WrapIfErr("can't do command: save time", err) }()
 
 	if strings.TrimSpace(text) == "/addtime" {
@@ -123,7 +123,7 @@ func (p *Processor) addTime(chatID int64, userID int64, text string) (err error)
 			},
 		}
 
-		return p.tg.SendMessageWithButton(chatID, msgFellSleep, keyboard)
+		return p.tg.SendMessageWithButton(ctx, chatID, msgFellSleep, keyboard)
 	}
 
 	p.mu.Lock()
@@ -131,36 +131,36 @@ func (p *Processor) addTime(chatID int64, userID int64, text string) (err error)
 	p.mu.Unlock()
 
 	if !ok {
-		return p.tg.SendMessage(chatID, msgAddErr)
+		return p.tg.SendMessage(ctx, chatID, msgAddErr)
 	}
 
 	switch pr.step {
 	case "sleep_time":
-		return p.handleSleepTime(chatID, userID, text, pr)
+		return p.handleSleepTime(ctx, chatID, userID, text, pr)
 	case "wake_time":
-		return p.handleWakeTime(chatID, userID, text, pr)
+		return p.handleWakeTime(ctx, chatID, userID, text, pr)
 	case "confirm":
-		return p.handleConfirm(chatID, userID, text, pr)
+		return p.handleConfirm(ctx, chatID, userID, text, pr)
 	case "edit":
-		return p.handleEdit(chatID, userID, text, pr)
+		return p.handleEdit(ctx, chatID, userID, text, pr)
 	case "choose_edit":
-		return p.handleChoseEdit(chatID, userID, text, pr)
+		return p.handleChoseEdit(ctx, chatID, userID, text, pr)
 	default:
 		log.Printf("addTime: unexpected mode=%q step=%q input=%q",
 			pr.mode, pr.step, text)
 
-		return p.tg.SendMessage(chatID, msgWrongTime)
+		return p.tg.SendMessage(ctx, chatID, msgWrongTime)
 	}
 }
 
-func (p *Processor) handleSleepTime(chatID, userID int64, text string, pr Preparing) error {
+func (p *Processor) handleSleepTime(ctx context.Context, chatID, userID int64, text string, pr Preparing) error {
 	if pr.mode == "edit" {
 		if text == "addtime:cancelEdit" {
 			pr.step = "confirm"
 
 			p.setPreparing(userID, pr)
 
-			return p.showConfirmation(chatID, pr.sleepTime, pr.wakeTime)
+			return p.showConfirmation(ctx, chatID, pr.sleepTime, pr.wakeTime)
 		}
 
 		if text == "addtime:cancel" {
@@ -168,12 +168,12 @@ func (p *Processor) handleSleepTime(chatID, userID int64, text string, pr Prepar
 			delete(p.preparing, userID)
 			p.mu.Unlock()
 
-			return p.tg.SendMessage(chatID, msgCancelRecord)
+			return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 		}
 
 		sleepTime, errorMessage := parseUserTime(text)
 		if errorMessage != "" {
-			return p.tg.SendMessage(chatID, errorMessage)
+			return p.tg.SendMessage(ctx, chatID, errorMessage)
 		}
 
 		pr.sleepTime = sleepTime
@@ -181,7 +181,7 @@ func (p *Processor) handleSleepTime(chatID, userID int64, text string, pr Prepar
 
 		p.setPreparing(userID, pr)
 
-		return p.showConfirmation(chatID, pr.sleepTime, pr.wakeTime)
+		return p.showConfirmation(ctx, chatID, pr.sleepTime, pr.wakeTime)
 	}
 
 	if pr.mode == "editBoth" {
@@ -190,12 +190,12 @@ func (p *Processor) handleSleepTime(chatID, userID int64, text string, pr Prepar
 
 			p.setPreparing(userID, pr)
 
-			return p.showConfirmation(chatID, pr.sleepTime, pr.wakeTime)
+			return p.showConfirmation(ctx, chatID, pr.sleepTime, pr.wakeTime)
 		}
 
 		sleepTime, errorMessage := parseUserTime(text)
 		if errorMessage != "" {
-			return p.tg.SendMessage(chatID, errorMessage)
+			return p.tg.SendMessage(ctx, chatID, errorMessage)
 		}
 
 		pr.proposedSleepTime = sleepTime
@@ -205,7 +205,7 @@ func (p *Processor) handleSleepTime(chatID, userID int64, text string, pr Prepar
 
 		keyboard := editInputKeyboard()
 
-		return p.tg.SendMessageWithButton(chatID, msgWokeUp, keyboard)
+		return p.tg.SendMessageWithButton(ctx, chatID, msgWokeUp, keyboard)
 	}
 
 	if text == "addtime:cancel" {
@@ -213,12 +213,12 @@ func (p *Processor) handleSleepTime(chatID, userID int64, text string, pr Prepar
 		delete(p.preparing, userID)
 		p.mu.Unlock()
 
-		return p.tg.SendMessage(chatID, msgCancelRecord)
+		return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 	}
 
 	sleepTime, errorMessage := parseUserTime(text)
 	if errorMessage != "" {
-		return p.tg.SendMessage(chatID, errorMessage)
+		return p.tg.SendMessage(ctx, chatID, errorMessage)
 	}
 
 	pr.sleepTime = sleepTime
@@ -234,17 +234,17 @@ func (p *Processor) handleSleepTime(chatID, userID int64, text string, pr Prepar
 		},
 	}
 
-	return p.tg.SendMessageWithButton(chatID, msgWokeUp, keyboard)
+	return p.tg.SendMessageWithButton(ctx, chatID, msgWokeUp, keyboard)
 }
 
-func (p *Processor) handleWakeTime(chatID, userID int64, text string, pr Preparing) error {
+func (p *Processor) handleWakeTime(ctx context.Context, chatID, userID int64, text string, pr Preparing) error {
 	if pr.mode == "edit" {
 		if text == "addtime:cancelEdit" {
 			pr.step = "confirm"
 
 			p.setPreparing(userID, pr)
 
-			return p.showConfirmation(chatID, pr.sleepTime, pr.wakeTime)
+			return p.showConfirmation(ctx, chatID, pr.sleepTime, pr.wakeTime)
 		}
 
 		if text == "addtime:cancel" {
@@ -252,20 +252,20 @@ func (p *Processor) handleWakeTime(chatID, userID int64, text string, pr Prepari
 			delete(p.preparing, userID)
 			p.mu.Unlock()
 
-			return p.tg.SendMessage(chatID, msgCancelRecord)
+			return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 		}
 
 		wakeTime, parseErr := parsSleepTime(text, userLocation)
 		if parseErr != nil {
-			return p.tg.SendMessage(chatID, msgWrongTime)
+			return p.tg.SendMessage(ctx, chatID, msgWrongTime)
 		}
 
 		if !wakeTime.After(pr.sleepTime) {
-			return p.tg.SendMessage(chatID, msgFellWokeUpErr)
+			return p.tg.SendMessage(ctx, chatID, msgFellWokeUpErr)
 		}
 
 		if wakeTime.After(time.Now().In(userLocation)) {
-			return p.tg.SendMessage(chatID, msgFutureTime)
+			return p.tg.SendMessage(ctx, chatID, msgFutureTime)
 		}
 
 		pr.wakeTime = wakeTime
@@ -273,7 +273,7 @@ func (p *Processor) handleWakeTime(chatID, userID int64, text string, pr Prepari
 
 		p.setPreparing(userID, pr)
 
-		return p.showConfirmation(chatID, pr.sleepTime, pr.wakeTime)
+		return p.showConfirmation(ctx, chatID, pr.sleepTime, pr.wakeTime)
 	}
 
 	if pr.mode == "editBoth" {
@@ -282,25 +282,25 @@ func (p *Processor) handleWakeTime(chatID, userID int64, text string, pr Prepari
 
 			p.setPreparing(userID, pr)
 
-			return p.showConfirmation(chatID, pr.sleepTime, pr.wakeTime)
+			return p.showConfirmation(ctx, chatID, pr.sleepTime, pr.wakeTime)
 		}
 
 		wakeTime, parseErr := parsSleepTime(text, userLocation)
 		if parseErr != nil {
-			return p.tg.SendMessage(chatID, msgWrongTime)
+			return p.tg.SendMessage(ctx, chatID, msgWrongTime)
 		}
 
 		if !wakeTime.After(pr.proposedSleepTime) {
-			return p.tg.SendMessage(chatID, msgFellWokeUpErr)
+			return p.tg.SendMessage(ctx, chatID, msgFellWokeUpErr)
 		}
 
 		if wakeTime.After(time.Now().In(userLocation)) {
-			return p.tg.SendMessage(chatID, msgFutureTime)
+			return p.tg.SendMessage(ctx, chatID, msgFutureTime)
 		}
 
 		duration := wakeTime.Sub(pr.proposedSleepTime)
 		if duration > 14*time.Hour {
-			return p.tg.SendMessage(chatID, msgBadDuration)
+			return p.tg.SendMessage(ctx, chatID, msgBadDuration)
 		}
 
 		pr.proposedWakeTime = wakeTime
@@ -326,7 +326,7 @@ func (p *Processor) handleWakeTime(chatID, userID int64, text string, pr Prepari
 			},
 		}
 
-		return p.tg.SendMessageWithButton(chatID, summary, keyboard)
+		return p.tg.SendMessageWithButton(ctx, chatID, summary, keyboard)
 	}
 
 	if text == "addtime:cancel" {
@@ -334,12 +334,12 @@ func (p *Processor) handleWakeTime(chatID, userID int64, text string, pr Prepari
 		delete(p.preparing, userID)
 		p.mu.Unlock()
 
-		return p.tg.SendMessage(chatID, msgCancelRecord)
+		return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 	}
 
 	wakeTime, errorMessage := parseUserTime(text)
 	if errorMessage != "" {
-		return p.tg.SendMessage(chatID, errorMessage)
+		return p.tg.SendMessage(ctx, chatID, errorMessage)
 	}
 
 	sleepTime := pr.sleepTime
@@ -349,7 +349,7 @@ func (p *Processor) handleWakeTime(chatID, userID int64, text string, pr Prepari
 
 	errorMessage = validateSleepInterval(sleepTime, wakeTime)
 	if errorMessage != "" {
-		return p.tg.SendMessage(chatID, errorMessage)
+		return p.tg.SendMessage(ctx, chatID, errorMessage)
 	}
 
 	pr.wakeTime = wakeTime
@@ -357,10 +357,10 @@ func (p *Processor) handleWakeTime(chatID, userID int64, text string, pr Prepari
 
 	p.setPreparing(userID, pr)
 
-	return p.showConfirmation(chatID, pr.sleepTime, pr.wakeTime)
+	return p.showConfirmation(ctx, chatID, pr.sleepTime, pr.wakeTime)
 }
 
-func (p *Processor) handleConfirm(chatID, userID int64, text string, pr Preparing) error {
+func (p *Processor) handleConfirm(ctx context.Context, chatID, userID int64, text string, pr Preparing) error {
 	if pr.mode == "editBoth" && text == "addtime:cancelEdit" {
 		pr.proposedSleepTime = time.Time{}
 		pr.proposedWakeTime = time.Time{}
@@ -369,7 +369,7 @@ func (p *Processor) handleConfirm(chatID, userID int64, text string, pr Preparin
 
 		p.setPreparing(userID, pr)
 
-		return p.showConfirmation(chatID, pr.sleepTime, pr.wakeTime)
+		return p.showConfirmation(ctx, chatID, pr.sleepTime, pr.wakeTime)
 	}
 
 	if text == "addtime:edit" {
@@ -388,7 +388,7 @@ func (p *Processor) handleConfirm(chatID, userID int64, text string, pr Preparin
 
 		p.setPreparing(userID, pr)
 
-		return p.tg.SendMessageWithButton(chatID, msgWhatEdit, keyboard)
+		return p.tg.SendMessageWithButton(ctx, chatID, msgWhatEdit, keyboard)
 	}
 
 	if text == "addtime:no" {
@@ -405,7 +405,7 @@ func (p *Processor) handleConfirm(chatID, userID int64, text string, pr Preparin
 
 		p.setPreparing(userID, pr)
 
-		return p.tg.SendMessageWithButton(chatID, msgEditOrDelete, keyboard)
+		return p.tg.SendMessageWithButton(ctx, chatID, msgEditOrDelete, keyboard)
 	}
 
 	sleepTime := pr.sleepTime
@@ -417,7 +417,7 @@ func (p *Processor) handleConfirm(chatID, userID int64, text string, pr Preparin
 	}
 
 	if text != "addtime:ok" {
-		return p.tg.SendMessage(chatID, "Выбери действие кнопкой выше")
+		return p.tg.SendMessage(ctx, chatID, "Выбери действие кнопкой выше")
 	}
 
 	record := storage.SleepRecord{
@@ -435,20 +435,20 @@ func (p *Processor) handleConfirm(chatID, userID int64, text string, pr Preparin
 	p.mu.Unlock()
 
 	duration := wakeTime.Sub(sleepTime)
-	return p.tg.SendMessage(chatID, fmt.Sprintf(
+	return p.tg.SendMessage(ctx, chatID, fmt.Sprintf(
 		"Сохранил ✅\n\nПродолжительность сна: %d ч %d мин.",
 		int(duration.Hours()),
 		int(duration.Minutes())%60,
 	))
 }
 
-func (p *Processor) handleEdit(chatID, userID int64, text string, pr Preparing) error {
+func (p *Processor) handleEdit(ctx context.Context, chatID, userID int64, text string, pr Preparing) error {
 	if text == "addtime:cancel" {
 		p.mu.Lock()
 		delete(p.preparing, userID)
 		p.mu.Unlock()
 
-		return p.tg.SendMessage(chatID, msgCancelRecord)
+		return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 	}
 
 	keyboard := telegram.InlineKeyboardMarkup{
@@ -466,10 +466,10 @@ func (p *Processor) handleEdit(chatID, userID int64, text string, pr Preparing) 
 
 	p.setPreparing(userID, pr)
 
-	return p.tg.SendMessageWithButton(chatID, msgWhatEdit, keyboard)
+	return p.tg.SendMessageWithButton(ctx, chatID, msgWhatEdit, keyboard)
 }
 
-func (p *Processor) handleChoseEdit(chatID, userID int64, text string, pr Preparing) error {
+func (p *Processor) handleChoseEdit(ctx context.Context, chatID, userID int64, text string, pr Preparing) error {
 	switch text {
 	case "addtime:editFell":
 		pr.mode = "edit"
@@ -479,7 +479,7 @@ func (p *Processor) handleChoseEdit(chatID, userID int64, text string, pr Prepar
 
 		p.setPreparing(userID, pr)
 
-		return p.tg.SendMessageWithButton(chatID, msgFellSleep, keyboard)
+		return p.tg.SendMessageWithButton(ctx, chatID, msgFellSleep, keyboard)
 	case "addtime:editWoke":
 		pr.mode = "edit"
 		pr.step = "wake_time"
@@ -488,7 +488,7 @@ func (p *Processor) handleChoseEdit(chatID, userID int64, text string, pr Prepar
 
 		p.setPreparing(userID, pr)
 
-		return p.tg.SendMessageWithButton(chatID, msgWokeUp, keyboard)
+		return p.tg.SendMessageWithButton(ctx, chatID, msgWokeUp, keyboard)
 	case "addtime:all":
 		pr.mode = "editBoth"
 		pr.step = "sleep_time"
@@ -499,13 +499,13 @@ func (p *Processor) handleChoseEdit(chatID, userID int64, text string, pr Prepar
 
 		p.setPreparing(userID, pr)
 
-		return p.tg.SendMessageWithButton(chatID, msgFellSleep, keyboard)
+		return p.tg.SendMessageWithButton(ctx, chatID, msgFellSleep, keyboard)
 	default:
-		return p.tg.SendMessage(chatID, msgWrongTime)
+		return p.tg.SendMessage(ctx, chatID, msgWrongTime)
 	}
 }
 
-func (p *Processor) addMany(chatID, userID int64, text string) (err error) {
+func (p *Processor) addMany(ctx context.Context, chatID, userID int64, text string) (err error) {
 	defer func() { err = e.WrapIfErr("can't do command: save many", err) }()
 
 	if strings.TrimSpace(text) == "/addMany" {
@@ -526,7 +526,7 @@ func (p *Processor) addMany(chatID, userID int64, text string) (err error) {
 			},
 		}
 
-		return p.tg.SendMessageWithButton(chatID, msgAddMany, keyboard)
+		return p.tg.SendMessageWithButton(ctx, chatID, msgAddMany, keyboard)
 	}
 
 	p.mu.Lock()
@@ -534,7 +534,7 @@ func (p *Processor) addMany(chatID, userID int64, text string) (err error) {
 	p.mu.Unlock()
 
 	if !ok {
-		return p.tg.SendMessage(chatID, msgAddErr)
+		return p.tg.SendMessage(ctx, chatID, msgAddErr)
 	}
 
 	switch pr.step {
@@ -544,14 +544,14 @@ func (p *Processor) addMany(chatID, userID int64, text string) (err error) {
 			delete(p.preparing, userID)
 			p.mu.Unlock()
 
-			return p.tg.SendMessage(chatID, msgCancelRecord)
+			return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 		}
 
 		if pr.mode == "create" {
 
 			records, msgError := parseSleepRecords(text)
 			if msgError != nil {
-				return p.tg.SendMessage(chatID, msgError.Error())
+				return p.tg.SendMessage(ctx, chatID, msgError.Error())
 			}
 
 			pr.step = "confirm_many"
@@ -561,18 +561,18 @@ func (p *Processor) addMany(chatID, userID int64, text string) (err error) {
 
 		}
 
-		return p.showConfirmationMany(chatID, pr.records)
+		return p.showConfirmationMany(ctx, chatID, pr.records)
 	case "confirm_many":
 		if text == "addMany:no" {
 			p.mu.Lock()
 			delete(p.preparing, userID)
 			p.mu.Unlock()
 
-			return p.tg.SendMessage(chatID, msgCancelRecord)
+			return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 		}
 
 		if text != "addMany:ok" {
-			return p.tg.SendMessage(chatID, "Выбери действие кнопкой выше")
+			return p.tg.SendMessage(ctx, chatID, "Выбери действие кнопкой выше")
 		}
 
 		var summary strings.Builder
@@ -599,14 +599,14 @@ func (p *Processor) addMany(chatID, userID int64, text string) (err error) {
 		delete(p.preparing, userID)
 		p.mu.Unlock()
 
-		return p.tg.SendMessage(chatID, summary.String())
+		return p.tg.SendMessage(ctx, chatID, summary.String())
 
 	default:
-		return p.tg.SendMessage(chatID, msgWrongTimes)
+		return p.tg.SendMessage(ctx, chatID, msgWrongTimes)
 	}
 }
 
-func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
+func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text string) (err error) {
 	defer func() { err = e.WrapIfErr("can't do command: save simply", err) }()
 
 	if strings.TrimSpace(text) == "/addSimply" {
@@ -629,7 +629,7 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 			},
 		}
 
-		return p.tg.SendMessageWithButton(chatID, msgSleepDay, keyboard)
+		return p.tg.SendMessageWithButton(ctx, chatID, msgSleepDay, keyboard)
 	}
 
 	p.mu.Lock()
@@ -637,7 +637,7 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 	p.mu.Unlock()
 
 	if !ok {
-		return p.tg.SendMessage(chatID, msgAddErr)
+		return p.tg.SendMessage(ctx, chatID, msgAddErr)
 	}
 
 	switch pr.step {
@@ -660,13 +660,13 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 					},
 				}
 
-				return p.tg.SendMessageWithButton(chatID, msgSleepHour, keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, msgSleepHour, keyboard)
 			case "addSimply:1":
 				label := time.Now().Format("02.01.2006")
 
 				dateTime, err := time.Parse("02.01.2006", label)
 				if err != nil {
-					return p.tg.SendMessage(chatID, msgWrongTime)
+					return p.tg.SendMessage(ctx, chatID, msgWrongTime)
 				}
 
 				duration := 1 * 24 * time.Hour
@@ -685,14 +685,14 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 					},
 				}
 
-				return p.tg.SendMessageWithButton(chatID, msgSleepHour, keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, msgSleepHour, keyboard)
 
 			case "addSimply:2":
 				label := time.Now().Format("02.01.2006")
 
 				dateTime, err := time.Parse("02.01.2006", label)
 				if err != nil {
-					return p.tg.SendMessage(chatID, msgWrongTime)
+					return p.tg.SendMessage(ctx, chatID, msgWrongTime)
 				}
 
 				duration := 2 * 24 * time.Hour
@@ -711,18 +711,18 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 					},
 				}
 
-				return p.tg.SendMessageWithButton(chatID, msgSleepHour, keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, msgSleepHour, keyboard)
 			case "addSimply:cancel":
 				p.mu.Lock()
 				delete(p.preparing, userID)
 				p.mu.Unlock()
 
-				return p.tg.SendMessage(chatID, msgCancelRecord)
+				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 			default:
-				return p.tg.SendMessage(chatID, "Выбери кнопку выше")
+				return p.tg.SendMessage(ctx, chatID, "Выбери кнопку выше")
 			}
 		}
-		return p.tg.SendMessage(chatID, msgUnknownCommand)
+		return p.tg.SendMessage(ctx, chatID, msgUnknownCommand)
 	case "sleep_time_all_simply":
 		if pr.mode == "create" {
 			if text == "addSimply:cancel" {
@@ -730,7 +730,7 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 				delete(p.preparing, userID)
 				p.mu.Unlock()
 
-				return p.tg.SendMessage(chatID, msgCancelRecord)
+				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 			}
 
 			hoursStr, minutesStr, ok := strings.Cut(text, ":")
@@ -742,7 +742,7 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 						},
 					},
 				}
-				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
 			}
 
 			hoursInt, err := strconv.Atoi(hoursStr)
@@ -754,7 +754,7 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 						},
 					},
 				}
-				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
 			}
 
 			minutesInt, err := strconv.Atoi(minutesStr)
@@ -766,18 +766,18 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 						},
 					},
 				}
-				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
 			}
 
 			if minutesInt > 59 || hoursInt > 23 {
-				return p.tg.SendMessage(chatID, "На нашей планете максимальное время 23:59, чёт не так ввёл")
+				return p.tg.SendMessage(ctx, chatID, "На нашей планете максимальное время 23:59, чёт не так ввёл")
 			}
 
 			allSleepTime := pr.daySleep + " " + text
 
 			sleepTime, errorMessage := parseUserTime(allSleepTime)
 			if errorMessage != "" {
-				return p.tg.SendMessage(chatID, errorMessage)
+				return p.tg.SendMessage(ctx, chatID, errorMessage)
 			}
 
 			pr.sleepTime = sleepTime
@@ -796,9 +796,9 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 				},
 			}
 
-			return p.tg.SendMessageWithButton(chatID, msgWakeDay, keyboard)
+			return p.tg.SendMessageWithButton(ctx, chatID, msgWakeDay, keyboard)
 		}
-		return p.tg.SendMessage(chatID, msgUnknownCommand)
+		return p.tg.SendMessage(ctx, chatID, msgUnknownCommand)
 
 	case "wake_time_simply":
 		if pr.mode == "create" {
@@ -807,11 +807,11 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 				timeWake := time.Now()
 
 				if timeWake.Sub(pr.sleepTime) > 24*time.Hour {
-					return p.tg.SendMessage(chatID, "Не верю что ты спал больше суток, проверь выбор дня")
+					return p.tg.SendMessage(ctx, chatID, "Не верю что ты спал больше суток, проверь выбор дня")
 				}
 
 				if !timeWake.After(pr.sleepTime) {
-					return p.tg.SendMessage(chatID, msgWrongTime)
+					return p.tg.SendMessage(ctx, chatID, msgWrongTime)
 				}
 
 				dayWake := timeWake.Format("02.01.2006")
@@ -829,18 +829,18 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 					},
 				}
 
-				return p.tg.SendMessageWithButton(chatID, msgWakeHour, keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, msgWakeHour, keyboard)
 			case "addSimply:1":
 				duration := 1 * 24 * time.Hour
 
 				timeWake := time.Now().Add(-duration)
 
 				if timeWake.Sub(pr.sleepTime) > 24*time.Hour {
-					return p.tg.SendMessage(chatID, "Не верю что ты спал больше суток, проверь выбор дня")
+					return p.tg.SendMessage(ctx, chatID, "Не верю что ты спал больше суток, проверь выбор дня")
 				}
 
 				if !timeWake.After(pr.sleepTime) {
-					return p.tg.SendMessage(chatID, "Ты не мог проснуться позже чем уснул, попробуй заново")
+					return p.tg.SendMessage(ctx, chatID, "Ты не мог проснуться позже чем уснул, попробуй заново")
 				}
 
 				dayWake := timeWake.Format("02.01.2006")
@@ -858,18 +858,18 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 					},
 				}
 
-				return p.tg.SendMessageWithButton(chatID, msgWakeHour, keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, msgWakeHour, keyboard)
 			case "addSimply:2":
 				duration := 2 * 24 * time.Hour
 
 				timeWake := time.Now().Add(-duration)
 
 				if timeWake.Sub(pr.sleepTime) > 24*time.Hour {
-					return p.tg.SendMessage(chatID, "Не верю что ты спал больше суток, проверь выбор дня")
+					return p.tg.SendMessage(ctx, chatID, "Не верю что ты спал больше суток, проверь выбор дня")
 				}
 
 				if !timeWake.After(pr.sleepTime) {
-					return p.tg.SendMessage(chatID, msgWrongTime)
+					return p.tg.SendMessage(ctx, chatID, msgWrongTime)
 				}
 
 				dayWake := timeWake.Format("02.01.2006")
@@ -887,18 +887,18 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 					},
 				}
 
-				return p.tg.SendMessageWithButton(chatID, msgWakeHour, keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, msgWakeHour, keyboard)
 			case "addSimply:cancel":
 				p.mu.Lock()
 				delete(p.preparing, userID)
 				p.mu.Unlock()
 
-				return p.tg.SendMessage(chatID, msgCancelRecord)
+				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 			default:
-				return p.tg.SendMessage(chatID, "Выбери кнопку выше")
+				return p.tg.SendMessage(ctx, chatID, "Выбери кнопку выше")
 			}
 		}
-		return p.tg.SendMessage(chatID, msgUnknownCommand)
+		return p.tg.SendMessage(ctx, chatID, msgUnknownCommand)
 
 	case "wake_time_all_simply":
 		if pr.mode == "create" {
@@ -907,7 +907,7 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 				delete(p.preparing, userID)
 				p.mu.Unlock()
 
-				return p.tg.SendMessage(chatID, msgCancelRecord)
+				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 			}
 
 			hoursStr, minutesStr, ok := strings.Cut(text, ":")
@@ -919,7 +919,7 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 						},
 					},
 				}
-				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
 			}
 
 			hoursInt, err := strconv.Atoi(hoursStr)
@@ -931,7 +931,7 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 						},
 					},
 				}
-				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
 			}
 
 			minutesInt, err := strconv.Atoi(minutesStr)
@@ -943,23 +943,23 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 						},
 					},
 				}
-				return p.tg.SendMessageWithButton(chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
+				return p.tg.SendMessageWithButton(ctx, chatID, "Пришли время в формате ЧЧ:ММ", keyboard)
 			}
 
 			if minutesInt > 59 || hoursInt > 23 {
-				return p.tg.SendMessage(chatID, "На нашей планете максимальное время 23:59, чёт не так ввёл")
+				return p.tg.SendMessage(ctx, chatID, "На нашей планете максимальное время 23:59, чёт не так ввёл")
 			}
 
 			allWakeTime := pr.dayWake + " " + text
 
 			wakeTime, errorMessage := parseUserTime(allWakeTime)
 			if errorMessage != "" {
-				return p.tg.SendMessage(chatID, errorMessage)
+				return p.tg.SendMessage(ctx, chatID, errorMessage)
 			}
 
 			errorMessage = validateSleepInterval(pr.sleepTime, wakeTime)
 			if errorMessage != "" {
-				p.tg.SendMessage(chatID, errorMessage)
+				p.tg.SendMessage(ctx, chatID, errorMessage)
 			}
 
 			pr.wakeTime = wakeTime
@@ -985,9 +985,9 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 				int(duration.Hours()),
 				int(duration.Minutes())%60,
 			)
-			return p.tg.SendMessageWithButton(chatID, summary, keyboard)
+			return p.tg.SendMessageWithButton(ctx, chatID, summary, keyboard)
 		}
-		return p.tg.SendMessage(chatID, msgUnknownCommand)
+		return p.tg.SendMessage(ctx, chatID, msgUnknownCommand)
 
 	case "confirm_simply":
 		if pr.mode == "create" {
@@ -996,7 +996,7 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 				delete(p.preparing, userID)
 				p.mu.Unlock()
 
-				return p.tg.SendMessage(chatID, msgCancelRecord)
+				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
 			} else if text == "addSimply:ok" {
 				sleepTime := pr.sleepTime
 				wakeTime := pr.wakeTime
@@ -1016,23 +1016,23 @@ func (p *Processor) addSimply(chatID, userID int64, text string) (err error) {
 				p.mu.Unlock()
 
 				duration := wakeTime.Sub(sleepTime)
-				return p.tg.SendMessage(chatID, fmt.Sprintf(
+				return p.tg.SendMessage(ctx, chatID, fmt.Sprintf(
 					"Сохранил ✅\n\nПродолжительность сна: %d ч %d мин.",
 					int(duration.Hours()),
 					int(duration.Minutes())%60,
 				))
 
 			} else {
-				return p.tg.SendMessage(chatID, "Выбери действие кнопкой выше")
+				return p.tg.SendMessage(ctx, chatID, "Выбери действие кнопкой выше")
 			}
 		}
-		return p.tg.SendMessage(chatID, msgUnknownCommand)
+		return p.tg.SendMessage(ctx, chatID, msgUnknownCommand)
 	default:
-		return p.tg.SendMessage(chatID, msgWrongTime)
+		return p.tg.SendMessage(ctx, chatID, msgWrongTime)
 	}
 }
 
-func (p *Processor) stat(userID, chatID int64, text string) (err error) {
+func (p *Processor) stat(ctx context.Context, userID, chatID int64, text string) (err error) {
 	defer func() { err = e.WrapIfErr("can't do command: view stat", err) }()
 
 	text = strings.TrimSpace(text)
@@ -1055,7 +1055,7 @@ func (p *Processor) stat(userID, chatID int64, text string) (err error) {
 			},
 		}
 
-		return p.tg.SendMessageWithButton(chatID, msgStat, keyboard) // sendButtonStat
+		return p.tg.SendMessageWithButton(ctx, chatID, msgStat, keyboard) // sendButtonStat
 	}
 
 	p.mu.Lock()
@@ -1063,14 +1063,14 @@ func (p *Processor) stat(userID, chatID int64, text string) (err error) {
 	p.mu.Unlock()
 
 	if !ok {
-		return p.tg.SendMessage(chatID, "Для начала выбери команду /stat или введи её в чат")
+		return p.tg.SendMessage(ctx, chatID, "Для начала выбери команду /stat или введи её в чат")
 	}
 
 	switch pr.step {
 	case "chose_period":
 		from, to, ok := statPeriod(text, time.Now().In(userLocation))
 		if !ok {
-			return p.tg.SendMessage(chatID, msgStatErr)
+			return p.tg.SendMessage(ctx, chatID, msgStatErr)
 		}
 
 		records, err := p.storage.GetRecords(context.Background(), userID, from, to)
@@ -1083,30 +1083,30 @@ func (p *Processor) stat(userID, chatID int64, text string) (err error) {
 		p.mu.Unlock()
 
 		if len(records) == 0 {
-			return p.tg.SendMessage(chatID, msgNoRecords)
+			return p.tg.SendMessage(ctx, chatID, msgNoRecords)
 		}
 
 		message := formatStat(records, from, to)
-		return p.tg.SendMessage(chatID, message)
+		return p.tg.SendMessage(ctx, chatID, message)
 	default:
 		p.mu.Lock()
 		delete(p.preparingStat, userID)
 		p.mu.Unlock()
 
-		return p.tg.SendMessage(chatID, msgStatErr)
+		return p.tg.SendMessage(ctx, chatID, msgStatErr)
 	}
 }
 
-func (p *Processor) sendInfo(chatID int64) error {
-	return p.tg.SendMessage(chatID, msgInfo)
+func (p *Processor) sendInfo(ctx context.Context, chatID int64) error {
+	return p.tg.SendMessage(ctx, chatID, msgInfo)
 }
 
-func (p *Processor) sendHello(chatID int64) error {
-	return p.tg.SendMessage(chatID, msgHello)
+func (p *Processor) sendHello(ctx context.Context, chatID int64) error {
+	return p.tg.SendMessage(ctx, chatID, msgHello)
 }
 
-func (p *Processor) sendHelp(chatID int64) error {
-	return p.tg.SendMessage(chatID, msgHelp)
+func (p *Processor) sendHelp(ctx context.Context, chatID int64) error {
+	return p.tg.SendMessage(ctx, chatID, msgHelp)
 }
 
 func parsSleepTime(text string, loc *time.Location) (time.Time, error) {
@@ -1118,12 +1118,12 @@ func parsSleepTime(text string, loc *time.Location) (time.Time, error) {
 	return t, nil
 }
 
-func (p *Processor) showConfirmation(chatID int64, sleepTime, wakeTime time.Time) error {
+func (p *Processor) showConfirmation(ctx context.Context, chatID int64, sleepTime, wakeTime time.Time) error {
 	duration := wakeTime.Sub(sleepTime)
 	maxSleepDuration := 14 * time.Hour
 
 	if duration > maxSleepDuration {
-		return p.tg.SendMessage(chatID, msgBadDuration)
+		return p.tg.SendMessage(ctx, chatID, msgBadDuration)
 	}
 
 	keyboard := telegram.InlineKeyboardMarkup{
@@ -1142,10 +1142,10 @@ func (p *Processor) showConfirmation(chatID int64, sleepTime, wakeTime time.Time
 		int(duration.Hours()),
 		int(duration.Minutes())%60,
 	)
-	return p.tg.SendMessageWithButton(chatID, summary, keyboard)
+	return p.tg.SendMessageWithButton(ctx, chatID, summary, keyboard)
 }
 
-func (p *Processor) showConfirmationMany(chatID int64, records []manyTime) error {
+func (p *Processor) showConfirmationMany(ctx context.Context, chatID int64, records []manyTime) error {
 	var summary strings.Builder
 	summary.WriteString("Проверь запись:\n")
 
@@ -1154,7 +1154,7 @@ func (p *Processor) showConfirmationMany(chatID int64, records []manyTime) error
 		maxSleepDuration := 14 * time.Hour
 
 		if duration > maxSleepDuration {
-			return p.tg.SendMessage(chatID, msgBadDuration)
+			return p.tg.SendMessage(ctx, chatID, msgBadDuration)
 		}
 
 		periods := fmt.Sprintf(
@@ -1178,7 +1178,7 @@ func (p *Processor) showConfirmationMany(chatID int64, records []manyTime) error
 			},
 		},
 	}
-	return p.tg.SendMessageWithButton(chatID, summary.String(), keyboard)
+	return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
 }
 
 func statPeriod(text string, now time.Time) (time.Time, time.Time, bool) {
