@@ -16,19 +16,23 @@ type Storage interface {
 	SaveRecords(ctx context.Context, records []SleepRecord) error
 }
 
-type StorageReminder interface {
-	CreateReminder(ctx context.Context, reminder *Reminder) error
-	GetReminders(ctx context.Context, userID int64) ([]Reminder, error)
-	UpdateReminder(ctx context.Context, userID int64, reminder *Reminder) error
-	DeleteReminder(ctx context.Context, userID, reminderID int64) error
-	GetDueReminders(ctx context.Context) ([]Reminder, error)
+type ReminderStorage interface {
+	CreateReminder(ctx context.Context, db DBTX, reminder *Reminder) error
+	GetReminders(ctx context.Context, db DBTX, userID int64) ([]Reminder, error)
+	GetReminder(ctx context.Context, db DBTX, userID, reminderID int64) (Reminder, error)
+	UpdateReminder(ctx context.Context, db DBTX, userID int64, reminder *Reminder) error
+	DeleteReminder(ctx context.Context, db DBTX, userID, reminderID int64) error
+	SetReminderEnabled(ctx context.Context, db DBTX, enabled bool, reminderID, userID int64) error
+	GetDueReminders(ctx context.Context, db DBTX) ([]Reminder, error)
+	EnableReminder(ctx context.Context, db DBTX, userID, reminderID int64, nextRunAt time.Time) error
+	CompleteReminder(ctx context.Context, db DBTX, userID, reminderID int64, nextRunAt time.Time) error
 }
 
 type UserStorage interface {
-	CreateUser(ctx context.Context, user *User) error
-	GetUser(ctx context.Context, id int64) (*User, error)
-	DeleteUser(ctx context.Context, id int64) error
-	UpdateUser(ctx context.Context, id int64, newTimeZone string) error
+	CreateUser(ctx context.Context, db DBTX, user *User) error
+	GetUser(ctx context.Context, db DBTX, id int64) (*User, error)
+	DeleteUser(ctx context.Context, db DBTX, id int64) error
+	UpdateUser(ctx context.Context, db DBTX, id int64, newTimeZone string) error
 }
 
 type DBTX interface {
@@ -72,6 +76,18 @@ func (t LocalTime) String() string {
 }
 
 func ParseLocalTime(value string) (LocalTime, error) {
+	parsed, err := time.Parse("15:04", value)
+	if err != nil {
+		return LocalTime{}, err
+	}
+
+	return LocalTime{
+		Hour:   parsed.Hour(),
+		Minute: parsed.Minute(),
+	}, nil
+}
+
+func ParseLocalTimePostgres(value string) (LocalTime, error) {
 	parsed, err := time.Parse("15:04:05", value)
 	if err != nil {
 		return LocalTime{}, err

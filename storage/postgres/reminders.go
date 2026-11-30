@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/svladilsav00-qq/my-sleep-bot/storage"
 )
@@ -53,9 +54,14 @@ func (s *ReminderRepository) GetReminders(ctx context.Context, db storage.DBTX, 
 			return nil, fmt.Errorf("can't get reminder: %w", err)
 		}
 
-		reminder.LocalTime, err = storage.ParseLocalTime(localTime)
+		parsedTime, err := time.Parse("15:04:05", localTime)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse local time: %w", err)
+		}
+
+		reminder.LocalTime = storage.LocalTime{
+			Hour:   parsedTime.Hour(),
+			Minute: parsedTime.Minute(),
 		}
 
 		reminders = append(reminders, reminder)
@@ -148,8 +154,19 @@ func (s *ReminderRepository) GetDueReminders(ctx context.Context, db storage.DBT
 	var reminders []storage.Reminder
 	for rows.Next() {
 		var reminder storage.Reminder
-		if err := rows.Scan(&reminder.ID, &reminder.UserID, &reminder.LocalTime, &reminder.NextRunAt, &reminder.LastSentAt, &reminder.LockedUntil); err != nil {
+		var localTime string
+		if err := rows.Scan(&reminder.ID, &reminder.UserID, &localTime, &reminder.NextRunAt, &reminder.LastSentAt, &reminder.LockedUntil); err != nil {
 			return nil, fmt.Errorf("can't get reminder: %w", err)
+		}
+
+		parsedTime, err := storage.ParseLocalTimePostgres(localTime)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse time: %w", err)
+		}
+
+		reminder.LocalTime = storage.LocalTime{
+			Hour:   parsedTime.Hour,
+			Minute: parsedTime.Minute,
 		}
 
 		reminders = append(reminders, reminder)
@@ -160,4 +177,107 @@ func (s *ReminderRepository) GetDueReminders(ctx context.Context, db storage.DBT
 	}
 
 	return reminders, nil
+}
+
+func (s *ReminderRepository) SetReminderEnabled(ctx context.Context, db storage.DBTX, enabled bool, reminderID, userID int64) error {
+	q := `
+		UPDATE reminders
+		SET enabled = $1
+		WHERE id = $2 AND user_id = $3
+	`
+
+	res, err := db.ExecContext(ctx, q, enabled, reminderID, userID)
+	if err != nil {
+		return fmt.Errorf("can't update remind: %w", err)
+	}
+
+	count, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("can't check edited reminder: %w", err)
+	}
+
+	if count == 0 {
+		return sql.ErrNoRows
+	}
+
+	return nil
+}
+
+func (s *ReminderRepository) GetReminder(ctx context.Context, db storage.DBTX, userID, reminderID int64) (storage.Reminder, error) {
+	q := `
+		SELECT id, user_id, local_time, next_run_at, enabled FROM reminders
+		WHERE user_id = $1 AND id = $2
+	`
+
+	row := db.QueryRowContext(ctx, q, userID, reminderID)
+	var res storage.Reminder
+	var localTime string
+
+	err := row.Scan(&res.ID, &res.UserID, &localTime, &res.NextRunAt, &res.Enabled)
+	if err != nil {
+		return storage.Reminder{}, fmt.Errorf("failed to scan reminder: %w", err)
+	}
+
+	parsedTime, err := time.Parse("15:04:05", localTime)
+	if err != nil {
+		return storage.Reminder{}, fmt.Errorf("failed to parse local time: %w", err)
+	}
+
+	res.LocalTime = storage.LocalTime{
+		Hour:   parsedTime.Hour(),
+		Minute: parsedTime.Minute(),
+	}
+
+	return res, nil
+}
+
+func (s *ReminderRepository) EnableReminder(ctx context.Context, db storage.DBTX, userID, reminderID int64, nextRunAt time.Time) error {
+	q := `
+        UPDATE reminders
+        SET enabled = TRUE, next_run_at = $1
+        WHERE id = $2 AND user_id = $3
+    `
+
+	res, err := db.ExecContext(ctx, q, nextRunAt, reminderID, userID)
+	if err != nil {
+		return fmt.Errorf("can't enable reminder: %w", err)
+	}
+
+	count, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("can't check enabled reminder: %w", err)
+	}
+
+	if count == 0 {
+		return sql.ErrNoRows
+	}
+
+	return nil
+}
+
+func (s *ReminderRepository) CompleteReminder(ctx context.Context, db storage.DBTX, userID, reminderID int64, nextRunAt time.Time) error {
+	q := `
+		UPDATE reminders
+		SET
+			last_sent_at = NOW(),
+			next_run_at = $1,
+			locked_until = NULL
+		WHERE id = $2 AND user_id = $3
+	`
+
+	res, err := db.ExecContext(ctx, q, nextRunAt, reminderID, userID)
+	if err != nil {
+		return fmt.Errorf("failed to update complete reminder: %w", err)
+	}
+
+	count, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("can't check completed reminder: %w", err)
+	}
+
+	if count == 0 {
+		return sql.ErrNoRows
+	}
+
+	return nil
 }

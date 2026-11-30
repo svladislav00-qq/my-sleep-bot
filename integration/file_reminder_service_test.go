@@ -341,15 +341,6 @@ func TestCreateUserError(t *testing.T) {
 		TimeZone: "Europe/Moscow",
 	}
 
-	// t.Cleanup(func() {
-	// 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	// 	defer cleanupCancel()
-
-	// 	if err := env.UserDB.DeleteUser(cleanupCtx, env.DB, 1); err != nil {
-	// 		t.Errorf("failed to delete test user : %v", err)
-	// 	}
-	// })
-
 	triggerSQL := `
 		CREATE OR REPLACE FUNCTION reject_user_insert()
 		RETURNS TRIGGER AS $$
@@ -432,5 +423,99 @@ func TestCreateUserDuplicate(t *testing.T) {
 
 	if user.TimeZone != testUser1.TimeZone {
 		t.Fatalf("expected timezone %s, got %s", testUser1.TimeZone, user.TimeZone)
+	}
+}
+
+func TestCreateReminderSuccess(t *testing.T) {
+	env := setupTestEnvironment(t)
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+
+		if err := env.UserDB.DeleteUser(cleanupCtx, env.DB, 1); err != nil {
+			t.Errorf("failed to delete test user: %v", err)
+		}
+	})
+
+	testUser := &storage.User{
+		ID:       1,
+		TimeZone: "Europe/Moscow",
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := env.UserDB.CreateUser(ctx, env.DB, testUser); err != nil {
+		t.Fatalf("failed to create test user: %v", err)
+	}
+
+	text := "10:00"
+
+	if err := env.ReminderService.CreateReminder(ctx, text, testUser.ID); err != nil {
+		t.Fatalf("failed to create reminder: %v", err)
+	}
+
+	reminders, err := env.ReminderDB.GetReminders(ctx, env.DB, testUser.ID)
+	if err != nil {
+		t.Fatalf("failed to get reminders: %v", err)
+	}
+
+	if len(reminders) != 1 {
+		t.Fatalf("expected 1 reminder, got %d", len(reminders))
+	}
+
+	for i := range reminders {
+		if reminders[i].LocalTime.Hour != 10 || reminders[i].LocalTime.Minute != 00 {
+			t.Fatalf("want 10:00, got %s", reminders[i].LocalTime)
+		}
+
+		if !reminders[i].NextRunAt.After(time.Now()) {
+			t.Fatal("expected next run after current time")
+		}
+	}
+
+	loc, err := time.LoadLocation(testUser.TimeZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nextRun := reminders[0].NextRunAt.In(loc)
+
+	if nextRun.Hour() != 10 || nextRun.Minute() != 0 {
+		t.Fatalf("expected next run at 10:00, got %s", nextRun.Format("15:04"))
+	}
+}
+
+func TestParseLocalTime(t *testing.T) {
+	testCases := []struct {
+		name string
+		text string
+	}{
+		{
+			name: "parsing error",
+			text: "some invalid:time",
+		},
+		{
+			name: "hour validating error",
+			text: "25:00",
+		},
+		{
+			name: "minutes validating error",
+			text: "10:67",
+		},
+		{
+			name: "empty text",
+			text: "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := storage.ParseLocalTime(tc.text)
+			if err == nil {
+				t.Fatal("expected err, got nil")
+			}
+		})
 	}
 }
