@@ -129,7 +129,7 @@ func (s *ReminderRepository) GetDueReminders(ctx context.Context, db storage.DBT
 			AND next_run_at <= NOW()
 			AND (locked_until IS NULL OR locked_until <= NOW())
 		ORDER BY next_run_at
-		LIMIT 100
+		LIMIT 15
 		FOR UPDATE SKIP LOCKED
 		)
 		UPDATE reminders AS r

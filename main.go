@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	tgClient "github.com/svladilsav00-qq/my-sleep-bot/clients/telegram"
 	eventconsumer "github.com/svladilsav00-qq/my-sleep-bot/consumer/event_consumer.go"
 	"github.com/svladilsav00-qq/my-sleep-bot/events/telegram"
+	"github.com/svladilsav00-qq/my-sleep-bot/notification"
 	"github.com/svladilsav00-qq/my-sleep-bot/storage/postgres"
 )
 
@@ -27,26 +32,67 @@ func main() {
 		log.Fatal("TELEGRAM_TOKEN not set")
 	}
 
+	ctx, stop := signal.NotifyContext(
+		context.Background(),
+		os.Interrupt,
+		syscall.SIGTERM,
+	)
+	defer stop()
+
 	s, err := postgres.NewRecordRepo(dbURL)
 	if err != nil {
 		log.Fatal("can't connect to storage: ", err)
 	}
+	defer s.DB().Close()
 
-	if err := s.Init(context.TODO()); err != nil {
+	if err := s.Init(ctx); err != nil {
 		log.Fatal("can't init storage: ", err)
 	}
 
+	telegramClient := tgClient.New(tgBotHost, token)
+
+	db := s.DB()
+
+	userRepo := postgres.NewUserRepo()
+	reminderRepo := postgres.NewReminderRepo()
+
+	reminderService := notification.NewReminderService(userRepo, reminderRepo, db)
+
 	eventsProcessor := telegram.New(
-		tgClient.New(tgBotHost, token),
+		telegramClient,
 		s,
 	)
 
 	log.Printf("service started")
 
+	worker := notification.NewReminderWorker(reminderService, telegramClient, 10*time.Second)
 	consumer := eventconsumer.New(eventsProcessor, eventsProcessor, batchSize)
 
-	if err := consumer.Start(); err != nil {
-		log.Fatal("service is stopped", err)
+	workerErr := make(chan error, 1)
+	consumerErr := make(chan error, 1)
+	go func() {
+		workerErr <- worker.Run(ctx)
+	}()
+
+	go func() {
+		consumerErr <- consumer.Start(ctx)
+	}()
+
+	select {
+	case err := <-workerErr:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("worker stopped: %v", err)
+		}
+		stop()
+
+	case err := <-consumerErr:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("consumer stopped: %v", err)
+		}
+		stop()
+	case <-ctx.Done():
+		<-workerErr
+		<-consumerErr
 	}
-	// TODO: Realize notification service and con to db
+
 }

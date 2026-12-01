@@ -287,6 +287,10 @@ func (s *ReminderService) CompleteReminder(ctx context.Context, userID, reminder
 	return nil
 }
 
+func (s *ReminderService) GetDueReminders(ctx context.Context) ([]storage.Reminder, error) {
+	return s.reminder.GetDueReminders(ctx, s.db)
+}
+
 func reminderIDFromText(text string, reminders []storage.Reminder) (int64, error) {
 	index, err := strconv.Atoi(text)
 	if err != nil {

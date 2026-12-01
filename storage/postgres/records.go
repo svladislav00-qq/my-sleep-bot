@@ -28,6 +28,10 @@ func NewRecordRepo(dsn string) (*Storage, error) {
 	return &Storage{db: db}, nil
 }
 
+func (s *Storage) DB() *sql.DB {
+	return s.db
+}
+
 func (s *Storage) SaveRecord(ctx context.Context, record *storage.SleepRecord) error {
 	q := `INSERT INTO records (user_id, fell_sleep, woke_up) 
 	VALUES ($1, $2, $3)
