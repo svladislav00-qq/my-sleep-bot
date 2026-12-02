@@ -44,7 +44,7 @@ func (s *ReminderRepository) GetReminders(ctx context.Context, db storage.DBTX, 
 	}
 	defer rows.Close()
 
-	var reminders []storage.Reminder
+	reminders := make([]storage.Reminder, 0)
 
 	for rows.Next() {
 		var reminder storage.Reminder

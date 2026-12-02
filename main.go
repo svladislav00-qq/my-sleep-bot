@@ -56,7 +56,7 @@ func main() {
 	userRepo := postgres.NewUserRepo()
 	reminderRepo := postgres.NewReminderRepo()
 
-	reminderService := notification.NewReminderService(userRepo, reminderRepo, db)
+	reminderService := notification.NewReminderService(userRepo, reminderRepo, db, notification.RealClock{})
 
 	eventsProcessor := telegram.New(
 		telegramClient,

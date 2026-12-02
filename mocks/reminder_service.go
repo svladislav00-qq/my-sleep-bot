@@ -131,7 +131,7 @@ func (_c *MockreminderService_GetDueReminders_Call) RunAndReturn(run func(contex
 
 // NewMockreminderService creates a new instance of MockreminderService. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
-func NewMockreminderService(t interface {
+func NewMockReminderService(t interface {
 	mock.TestingT
 	Cleanup(func())
 }) *MockreminderService {

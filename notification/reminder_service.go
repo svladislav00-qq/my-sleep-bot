@@ -15,15 +15,17 @@ type ReminderService struct {
 	user     storage.UserStorage
 	reminder storage.ReminderStorage
 	db       *sql.DB
+	clock    Clock
 }
 
 var ErrNoReminders = errors.New("no reminders found")
 
-func NewReminderService(user storage.UserStorage, reminder storage.ReminderStorage, db *sql.DB) *ReminderService {
+func NewReminderService(user storage.UserStorage, reminder storage.ReminderStorage, db *sql.DB, clock Clock) *ReminderService {
 	return &ReminderService{
 		user:     user,
 		reminder: reminder,
 		db:       db,
+		clock:    clock,
 	}
 }
 
@@ -61,7 +63,7 @@ func (s *ReminderService) UpdateUser(ctx context.Context, timeZone string, userI
 		return err
 	}
 
-	currentTime := time.Now().In(loc)
+	currentTime := s.clock.Now().In(loc)
 
 	year, month, day := currentTime.Date()
 	for i := range reminders {
@@ -126,7 +128,7 @@ func (s *ReminderService) CreateReminder(ctx context.Context, text string, userI
 		return fmt.Errorf("failed to load location: %w", err)
 	}
 
-	currentTime := time.Now().In(loc)
+	currentTime := s.clock.Now().In(loc)
 
 	nextRunAt := time.Date(currentTime.Year(), currentTime.Month(), currentTime.Day(), localTime.Hour, localTime.Minute, 0, 0, loc)
 
@@ -175,7 +177,7 @@ func (s *ReminderService) UpdateReminder(ctx context.Context, userID, reminderID
 		return fmt.Errorf("failed to load location: %w", err)
 	}
 
-	currentTime := time.Now().In(loc)
+	currentTime := s.clock.Now().In(loc)
 
 	nextRunAt := time.Date(currentTime.Year(), currentTime.Month(), currentTime.Day(), localTime.Hour, localTime.Minute, 0, 0, loc)
 
@@ -240,7 +242,7 @@ func (s *ReminderService) SetReminderEnabled(ctx context.Context, userID, remind
 			return fmt.Errorf("failed to get reminder: %w", err)
 		}
 
-		currentTime := time.Now().In(loc)
+		currentTime := s.clock.Now().In(loc)
 
 		nextRunAt := time.Date(currentTime.Year(), currentTime.Month(), currentTime.Day(), reminder.LocalTime.Hour, reminder.LocalTime.Minute, 0, 0, loc)
 
@@ -272,7 +274,7 @@ func (s *ReminderService) CompleteReminder(ctx context.Context, userID, reminder
 		return fmt.Errorf("failed to get reminder: %w", err)
 	}
 
-	currentTime := time.Now().In(loc)
+	currentTime := s.clock.Now().In(loc)
 
 	nextRunAt := time.Date(currentTime.Year(), currentTime.Month(), currentTime.Day(), reminder.LocalTime.Hour, reminder.LocalTime.Minute, 0, 0, loc)
 

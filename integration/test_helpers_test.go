@@ -46,7 +46,7 @@ func setupTestEnvironment(t *testing.T) *testEnvironment {
 
 	userRepo := postgres.NewUserRepo()
 	reminderRepo := postgres.NewReminderRepo()
-	reminderService := notification.NewReminderService(userRepo, reminderRepo, db)
+	reminderService := notification.NewReminderService(userRepo, reminderRepo, db, notification.RealClock{})
 
 	t.Cleanup(func() {
 		if err := db.Close(); err != nil {

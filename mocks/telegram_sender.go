@@ -69,7 +69,7 @@ func (_c *MocktelegramSender_SendMessage_Call) RunAndReturn(run func(context.Con
 	return _c
 }
 
-// NewMockTelegramSender creates a new instance of MocktelegramSender. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
+// NewMocktelegramSender creates a new instance of MocktelegramSender. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewMockTelegramSender(t interface {
 	mock.TestingT

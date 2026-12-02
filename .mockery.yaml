@@ -1,6 +1,6 @@
 with-expecter: true
-dir: "mocks/{{.PackageName}}"
-outpkg: "{{.PackageName}}"
+dir: "mocks/"
+outpkg: "mocks"
 filename: "{{.InterfaceName | snakecase}}.go"
 mockname: "Mock{{.InterfaceName}}"
 
@@ -9,3 +9,8 @@ packages:
     interfaces:
       reminderService:
       telegramSender:
+
+  github.com/svladilsav00-qq/my-sleep-bot/storage:
+    interfaces:
+      UserStorage:
+      ReminderStorage:
