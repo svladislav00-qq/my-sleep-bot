@@ -23,31 +23,10 @@ type ReminderWorker struct {
 	interval         time.Duration
 }
 
-func NewReminderWorker(reminderService reminderService, telegramClient telegramSender, interval time.Duration) *ReminderWorker {
+func NewReminderWorker(reminderService reminderService, telegramClient telegramSender) *ReminderWorker {
 	return &ReminderWorker{
 		reminderServices: reminderService,
 		telegramClient:   telegramClient,
-		interval:         interval,
-	}
-}
-
-func (w *ReminderWorker) Run(ctx context.Context) error {
-	ticker := time.NewTicker(w.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-			if err := w.ProcessDueReminders(ctx); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-
-				slog.ErrorContext(ctx, "failed to process due reminders", "error", err)
-			}
-		}
 	}
 }
 

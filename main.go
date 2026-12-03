@@ -65,13 +65,14 @@ func main() {
 
 	log.Printf("service started")
 
-	worker := notification.NewReminderWorker(reminderService, telegramClient, 10*time.Second)
+	worker := notification.NewReminderWorker(reminderService, telegramClient)
 	consumer := eventconsumer.New(eventsProcessor, eventsProcessor, batchSize)
+	scheduler := notification.NewReminderScheduler(worker, 15*time.Second)
 
-	workerErr := make(chan error, 1)
+	schedulerErr := make(chan error, 1)
 	consumerErr := make(chan error, 1)
 	go func() {
-		workerErr <- worker.Run(ctx)
+		schedulerErr <- scheduler.Run(ctx)
 	}()
 
 	go func() {
@@ -79,20 +80,21 @@ func main() {
 	}()
 
 	select {
-	case err := <-workerErr:
+	case err := <-schedulerErr:
 		if err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("worker stopped: %v", err)
 		}
-		stop()
-
 	case err := <-consumerErr:
 		if err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("consumer stopped: %v", err)
 		}
-		stop()
 	case <-ctx.Done():
-		<-workerErr
-		<-consumerErr
+		log.Println("shutdown signal received")
 	}
+
+	stop()
+
+	<-schedulerErr
+	<-consumerErr
 
 }
