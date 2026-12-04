@@ -46,9 +46,9 @@ func main() {
 	}
 	defer s.DB().Close()
 
-	if err := s.Init(ctx); err != nil {
-		log.Fatal("can't init storage: ", err)
-	}
+	// if err := s.Init(ctx); err != nil {
+	// 	log.Fatal("can't init storage: ", err)
+	// }
 
 	telegramClient := tgClient.New(tgBotHost, token)
 
