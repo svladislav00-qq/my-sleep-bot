@@ -98,11 +98,26 @@ func (p *Processor) processMessage(ctx context.Context, event events.Event) erro
 		isPreparingReminder,
 	)
 
-	if isPreparingReminder || text == setReminderCMD {
-		return p.doCmdReminder(ctx, text, meta.ChatID, meta.UserID)
-	}
+	log.Printf(
+		"ROUTER: userID=%d text=%q isPreparingReminder=%t",
+		meta.UserID,
+		text,
+		isPreparingReminder,
+	)
 
-	return p.doCmd(ctx, text, meta.ChatID, meta.UserID)
+	switch {
+	case text == setReminderCMD:
+		return p.doCmdReminder(ctx, text, meta.ChatID, meta.UserID)
+
+	case strings.HasPrefix(text, "/"):
+		return p.doCmd(ctx, text, meta.ChatID, meta.UserID)
+
+	case isPreparingReminder:
+		return p.doCmdReminder(ctx, text, meta.ChatID, meta.UserID)
+
+	default:
+		return p.doCmd(ctx, text, meta.ChatID, meta.UserID)
+	}
 }
 
 func meta(event events.Event) (Meta, error) {
@@ -166,11 +181,7 @@ func (p *Processor) processCallback(ctx context.Context, event events.Event) err
 		return e.Wrap("can't process callback", err)
 	}
 
-	p.mu.Lock()
-	_, isPreparingReminder := p.preparingReminder[meta.UserID]
-	p.mu.Unlock()
-
-	if isPreparingReminder {
+	if strings.HasPrefix(event.Text, "setReminder:") {
 		return p.doCmdReminder(ctx, event.Text, meta.ChatID, meta.UserID)
 	}
 
