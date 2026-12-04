@@ -42,7 +42,7 @@ func (s *UserRepository) GetUser(ctx context.Context, db storage.DBTX, id int64)
 	err := row.Scan(&user.ID, &user.TimeZone)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("user not found: %w", err)
+			return nil, storage.ErrUserNotFound
 		}
 		return nil, fmt.Errorf("failed to scan user: %w", err)
 	}

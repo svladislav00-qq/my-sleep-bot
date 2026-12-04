@@ -67,6 +67,8 @@ func (p *Processor) setReminder(ctx context.Context, chatID, userID int64, text 
 	if strings.TrimSpace(text) == "/setReminder" {
 		user, err := p.reminderService.GetUser(ctx, userID)
 		if err != nil {
+			log.Printf("GetUser failed: userID=%d err=%+v", userID, err)
+
 			if errors.Is(err, notification.ErrUserNotFound) {
 				p.mu.Lock()
 				p.preparingReminder[userID] = PreparingReminder{

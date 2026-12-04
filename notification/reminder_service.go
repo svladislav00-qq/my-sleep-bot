@@ -115,7 +115,7 @@ func (s *ReminderService) DeleteUser(ctx context.Context, userID int64) error {
 func (s *ReminderService) GetUser(ctx context.Context, userID int64) (*storage.User, error) {
 	user, err := s.user.GetUser(ctx, s.db, userID)
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, storage.ErrUserNotFound) {
 			return nil, ErrUserNotFound
 		}
 
