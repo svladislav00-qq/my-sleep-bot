@@ -45,7 +45,7 @@ func (w *ReminderWorker) ProcessDueReminders(ctx context.Context) error {
 			return err
 		}
 
-		err := w.telegramClient.SendMessage(ctx, reminder.UserID, "Не забудь добавить время")
+		err := w.telegramClient.SendMessage(ctx, reminder.UserID, "Привет, друг!\nНе забудь сегодня записать время о сне\nХорошего тебе дня🧡")
 		if err != nil {
 			slog.ErrorContext(
 				ctx, "failed to send reminder",

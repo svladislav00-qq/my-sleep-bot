@@ -3,22 +3,27 @@ package telegram
 import (
 	"context"
 	"errors"
+	"log"
+	"strings"
 	"sync"
 
 	"github.com/svladilsav00-qq/my-sleep-bot/clients/telegram"
 	"github.com/svladilsav00-qq/my-sleep-bot/events"
 	"github.com/svladilsav00-qq/my-sleep-bot/lib/e"
+	"github.com/svladilsav00-qq/my-sleep-bot/notification"
 	"github.com/svladilsav00-qq/my-sleep-bot/storage"
 )
 
 type Processor struct {
-	tg      *telegram.Client
-	offset  int
-	storage storage.Storage
+	tg              *telegram.Client
+	offset          int
+	storage         storage.Storage
+	reminderService *notification.ReminderService
 
-	preparing     map[int64]Preparing
-	preparingStat map[int64]PreparingStat
-	mu            sync.Mutex
+	preparingReminder map[int64]PreparingReminder
+	preparingRecord   map[int64]PreparingRecord
+	preparingStat     map[int64]PreparingStat
+	mu                sync.Mutex
 }
 
 type Meta struct {
@@ -31,12 +36,14 @@ var (
 	ErrUnknownMetaType  = errors.New("unknown meta type")
 )
 
-func New(client *telegram.Client, storage storage.Storage) *Processor {
+func New(client *telegram.Client, storage storage.Storage, reminderService *notification.ReminderService) *Processor {
 	return &Processor{
-		tg:            client,
-		storage:       storage,
-		preparing:     make(map[int64]Preparing),
-		preparingStat: make(map[int64]PreparingStat),
+		tg:                client,
+		storage:           storage,
+		preparingRecord:   make(map[int64]PreparingRecord),
+		preparingStat:     make(map[int64]PreparingStat),
+		preparingReminder: make(map[int64]PreparingReminder),
+		reminderService:   reminderService,
 	}
 }
 
@@ -78,11 +85,24 @@ func (p *Processor) processMessage(ctx context.Context, event events.Event) erro
 		return e.Wrap("can't process message", err)
 	}
 
-	if err := p.doCmd(ctx, event.Text, meta.ChatID, meta.UserID); err != nil {
-		return e.Wrap("can't process message", err)
+	text := strings.TrimSpace(event.Text)
+
+	p.mu.Lock()
+	_, isPreparingReminder := p.preparingReminder[meta.UserID]
+	p.mu.Unlock()
+
+	log.Printf(
+		"ROUTER: userID=%d text=%q isPreparingReminder=%t",
+		meta.UserID,
+		text,
+		isPreparingReminder,
+	)
+
+	if isPreparingReminder || text == setReminderCMD {
+		return p.doCmdReminder(ctx, text, meta.ChatID, meta.UserID)
 	}
 
-	return nil
+	return p.doCmd(ctx, text, meta.ChatID, meta.UserID)
 }
 
 func meta(event events.Event) (Meta, error) {
@@ -144,6 +164,14 @@ func (p *Processor) processCallback(ctx context.Context, event events.Event) err
 	meta, err := meta(event)
 	if err != nil {
 		return e.Wrap("can't process callback", err)
+	}
+
+	p.mu.Lock()
+	_, isPreparingReminder := p.preparingReminder[meta.UserID]
+	p.mu.Unlock()
+
+	if isPreparingReminder {
+		return p.doCmdReminder(ctx, event.Text, meta.ChatID, meta.UserID)
 	}
 
 	return p.doCmd(ctx, event.Text, meta.ChatID, meta.UserID)

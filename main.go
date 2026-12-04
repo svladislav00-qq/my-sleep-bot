@@ -61,6 +61,7 @@ func main() {
 	eventsProcessor := telegram.New(
 		telegramClient,
 		s,
+		reminderService,
 	)
 
 	log.Printf("service started")

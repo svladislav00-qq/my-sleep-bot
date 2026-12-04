@@ -19,6 +19,7 @@ func (s *UserRepository) CreateUser(ctx context.Context, db storage.DBTX, user *
 	q := `
 		INSERT INTO users (id, timezone)
 		VALUES ($1, $2)
+		ON CONFLICT (id) DO NOTHING;
 	`
 
 	_, err := db.ExecContext(ctx, q, user.ID, user.TimeZone)

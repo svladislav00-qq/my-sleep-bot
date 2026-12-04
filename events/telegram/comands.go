@@ -14,16 +14,18 @@ import (
 )
 
 const (
-	addTimeCmd   = "/addtime"
-	addManyCmd   = "/addMany"
-	addSimplyCMD = "/addSimply"
-	HelpCmd      = "/help"
-	StartCmd     = "/start"
-	InfoCmd      = "/info"
-	StatCmd      = "/stat"
+	addTimeCmd      = "/addtime"
+	addManyCmd      = "/addmany"
+	addSimplyCMD    = "/addsimply"
+	HelpCmd         = "/help"
+	StartCmd        = "/start"
+	InfoCmd         = "/info"
+	StatCmd         = "/stat"
+	RecordInfoCMD   = "/recordInfo"
+	reminderInfoCMD = "/reminderInfo"
 )
 
-type Preparing struct {
+type PreparingRecord struct {
 	userID int64
 	step   string
 	mode   string
@@ -60,7 +62,7 @@ func (p *Processor) doCmd(ctx context.Context, text string, chatID int64, userID
 	log.Printf("got new command '%s' from user_id = '%d'", text, userID)
 
 	p.mu.Lock()
-	pr, isPreparing := p.preparing[userID]
+	pr, isPreparing := p.preparingRecord[userID]
 	_, isPreparingStat := p.preparingStat[userID]
 	p.mu.Unlock()
 
@@ -98,6 +100,10 @@ func (p *Processor) doCmd(ctx context.Context, text string, chatID int64, userID
 		return p.sendHello(ctx, chatID)
 	case HelpCmd:
 		return p.sendHelp(ctx, chatID)
+	case RecordInfoCMD:
+		return p.sendRecordInfo(ctx, chatID)
+	case reminderInfoCMD:
+		return p.sendReminderInfo(ctx, chatID)
 	default:
 		return p.tg.SendMessage(ctx, chatID, msgUnknownCommand)
 	}
@@ -108,7 +114,7 @@ func (p *Processor) addTime(ctx context.Context, chatID int64, userID int64, tex
 
 	if strings.TrimSpace(text) == "/addtime" {
 		p.mu.Lock()
-		p.preparing[userID] = Preparing{
+		p.preparingRecord[userID] = PreparingRecord{
 			userID: userID,
 			step:   "sleep_time",
 			mode:   "create",
@@ -127,7 +133,7 @@ func (p *Processor) addTime(ctx context.Context, chatID int64, userID int64, tex
 	}
 
 	p.mu.Lock()
-	pr, ok := p.preparing[userID]
+	pr, ok := p.preparingRecord[userID]
 	p.mu.Unlock()
 
 	if !ok {
@@ -153,7 +159,7 @@ func (p *Processor) addTime(ctx context.Context, chatID int64, userID int64, tex
 	}
 }
 
-func (p *Processor) handleSleepTime(ctx context.Context, chatID, userID int64, text string, pr Preparing) error {
+func (p *Processor) handleSleepTime(ctx context.Context, chatID, userID int64, text string, pr PreparingRecord) error {
 	if pr.mode == "edit" {
 		if text == "addtime:cancelEdit" {
 			pr.step = "confirm"
@@ -165,7 +171,7 @@ func (p *Processor) handleSleepTime(ctx context.Context, chatID, userID int64, t
 
 		if text == "addtime:cancel" {
 			p.mu.Lock()
-			delete(p.preparing, userID)
+			delete(p.preparingRecord, userID)
 			p.mu.Unlock()
 
 			return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -210,7 +216,7 @@ func (p *Processor) handleSleepTime(ctx context.Context, chatID, userID int64, t
 
 	if text == "addtime:cancel" {
 		p.mu.Lock()
-		delete(p.preparing, userID)
+		delete(p.preparingRecord, userID)
 		p.mu.Unlock()
 
 		return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -237,7 +243,7 @@ func (p *Processor) handleSleepTime(ctx context.Context, chatID, userID int64, t
 	return p.tg.SendMessageWithButton(ctx, chatID, msgWokeUp, keyboard)
 }
 
-func (p *Processor) handleWakeTime(ctx context.Context, chatID, userID int64, text string, pr Preparing) error {
+func (p *Processor) handleWakeTime(ctx context.Context, chatID, userID int64, text string, pr PreparingRecord) error {
 	if pr.mode == "edit" {
 		if text == "addtime:cancelEdit" {
 			pr.step = "confirm"
@@ -249,7 +255,7 @@ func (p *Processor) handleWakeTime(ctx context.Context, chatID, userID int64, te
 
 		if text == "addtime:cancel" {
 			p.mu.Lock()
-			delete(p.preparing, userID)
+			delete(p.preparingRecord, userID)
 			p.mu.Unlock()
 
 			return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -331,7 +337,7 @@ func (p *Processor) handleWakeTime(ctx context.Context, chatID, userID int64, te
 
 	if text == "addtime:cancel" {
 		p.mu.Lock()
-		delete(p.preparing, userID)
+		delete(p.preparingRecord, userID)
 		p.mu.Unlock()
 
 		return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -360,7 +366,7 @@ func (p *Processor) handleWakeTime(ctx context.Context, chatID, userID int64, te
 	return p.showConfirmation(ctx, chatID, pr.sleepTime, pr.wakeTime)
 }
 
-func (p *Processor) handleConfirm(ctx context.Context, chatID, userID int64, text string, pr Preparing) error {
+func (p *Processor) handleConfirm(ctx context.Context, chatID, userID int64, text string, pr PreparingRecord) error {
 	if pr.mode == "editBoth" && text == "addtime:cancelEdit" {
 		pr.proposedSleepTime = time.Time{}
 		pr.proposedWakeTime = time.Time{}
@@ -431,7 +437,7 @@ func (p *Processor) handleConfirm(ctx context.Context, chatID, userID int64, tex
 	}
 
 	p.mu.Lock()
-	delete(p.preparing, userID)
+	delete(p.preparingRecord, userID)
 	p.mu.Unlock()
 
 	duration := wakeTime.Sub(sleepTime)
@@ -442,10 +448,10 @@ func (p *Processor) handleConfirm(ctx context.Context, chatID, userID int64, tex
 	))
 }
 
-func (p *Processor) handleEdit(ctx context.Context, chatID, userID int64, text string, pr Preparing) error {
+func (p *Processor) handleEdit(ctx context.Context, chatID, userID int64, text string, pr PreparingRecord) error {
 	if text == "addtime:cancel" {
 		p.mu.Lock()
-		delete(p.preparing, userID)
+		delete(p.preparingRecord, userID)
 		p.mu.Unlock()
 
 		return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -469,7 +475,7 @@ func (p *Processor) handleEdit(ctx context.Context, chatID, userID int64, text s
 	return p.tg.SendMessageWithButton(ctx, chatID, msgWhatEdit, keyboard)
 }
 
-func (p *Processor) handleChoseEdit(ctx context.Context, chatID, userID int64, text string, pr Preparing) error {
+func (p *Processor) handleChoseEdit(ctx context.Context, chatID, userID int64, text string, pr PreparingRecord) error {
 	switch text {
 	case "addtime:editFell":
 		pr.mode = "edit"
@@ -510,7 +516,7 @@ func (p *Processor) addMany(ctx context.Context, chatID, userID int64, text stri
 
 	if strings.TrimSpace(text) == "/addMany" {
 		p.mu.Lock()
-		p.preparing[userID] = Preparing{
+		p.preparingRecord[userID] = PreparingRecord{
 			userID:  userID,
 			step:    "add_times",
 			mode:    "create",
@@ -530,7 +536,7 @@ func (p *Processor) addMany(ctx context.Context, chatID, userID int64, text stri
 	}
 
 	p.mu.Lock()
-	pr, ok := p.preparing[userID]
+	pr, ok := p.preparingRecord[userID]
 	p.mu.Unlock()
 
 	if !ok {
@@ -541,7 +547,7 @@ func (p *Processor) addMany(ctx context.Context, chatID, userID int64, text stri
 	case "add_times":
 		if text == "addMany:cancel" {
 			p.mu.Lock()
-			delete(p.preparing, userID)
+			delete(p.preparingRecord, userID)
 			p.mu.Unlock()
 
 			return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -565,7 +571,7 @@ func (p *Processor) addMany(ctx context.Context, chatID, userID int64, text stri
 	case "confirm_many":
 		if text == "addMany:no" {
 			p.mu.Lock()
-			delete(p.preparing, userID)
+			delete(p.preparingRecord, userID)
 			p.mu.Unlock()
 
 			return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -596,7 +602,7 @@ func (p *Processor) addMany(ctx context.Context, chatID, userID int64, text stri
 		}
 
 		p.mu.Lock()
-		delete(p.preparing, userID)
+		delete(p.preparingRecord, userID)
 		p.mu.Unlock()
 
 		return p.tg.SendMessage(ctx, chatID, summary.String())
@@ -611,7 +617,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 
 	if strings.TrimSpace(text) == "/addSimply" {
 		p.mu.Lock()
-		p.preparing[userID] = Preparing{
+		p.preparingRecord[userID] = PreparingRecord{
 			userID: userID,
 			step:   "sleep_time_simply",
 			mode:   "create",
@@ -633,7 +639,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 	}
 
 	p.mu.Lock()
-	pr, ok := p.preparing[userID]
+	pr, ok := p.preparingRecord[userID]
 	p.mu.Unlock()
 
 	if !ok {
@@ -714,7 +720,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 				return p.tg.SendMessageWithButton(ctx, chatID, msgSleepHour, keyboard)
 			case "addSimply:cancel":
 				p.mu.Lock()
-				delete(p.preparing, userID)
+				delete(p.preparingRecord, userID)
 				p.mu.Unlock()
 
 				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -727,7 +733,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 		if pr.mode == "create" {
 			if text == "addSimply:cancel" {
 				p.mu.Lock()
-				delete(p.preparing, userID)
+				delete(p.preparingRecord, userID)
 				p.mu.Unlock()
 
 				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -890,7 +896,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 				return p.tg.SendMessageWithButton(ctx, chatID, msgWakeHour, keyboard)
 			case "addSimply:cancel":
 				p.mu.Lock()
-				delete(p.preparing, userID)
+				delete(p.preparingRecord, userID)
 				p.mu.Unlock()
 
 				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -904,7 +910,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 		if pr.mode == "create" {
 			if text == "addSimply:cancel" {
 				p.mu.Lock()
-				delete(p.preparing, userID)
+				delete(p.preparingRecord, userID)
 				p.mu.Unlock()
 
 				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -993,7 +999,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 		if pr.mode == "create" {
 			if text == "addSimply:no" {
 				p.mu.Lock()
-				delete(p.preparing, userID)
+				delete(p.preparingRecord, userID)
 				p.mu.Unlock()
 
 				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
@@ -1012,7 +1018,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 				}
 
 				p.mu.Lock()
-				delete(p.preparing, userID)
+				delete(p.preparingRecord, userID)
 				p.mu.Unlock()
 
 				duration := wakeTime.Sub(sleepTime)
@@ -1107,6 +1113,14 @@ func (p *Processor) sendHello(ctx context.Context, chatID int64) error {
 
 func (p *Processor) sendHelp(ctx context.Context, chatID int64) error {
 	return p.tg.SendMessage(ctx, chatID, msgHelp)
+}
+
+func (p *Processor) sendRecordInfo(ctx context.Context, chatID int64) error {
+	return p.tg.SendMessage(ctx, chatID, msgRecordInfo)
+}
+
+func (p *Processor) sendReminderInfo(ctx context.Context, chatID int64) error {
+	return p.tg.SendMessage(ctx, chatID, msgReminderInfo)
 }
 
 func parsSleepTime(text string, loc *time.Location) (time.Time, error) {
@@ -1253,9 +1267,9 @@ func validateSleepInterval(sleepTime, wakeTime time.Time) string {
 	return ""
 }
 
-func (p *Processor) setPreparing(userID int64, pr Preparing) {
+func (p *Processor) setPreparing(userID int64, pr PreparingRecord) {
 	p.mu.Lock()
-	p.preparing[userID] = pr
+	p.preparingRecord[userID] = pr
 	p.mu.Unlock()
 }
 

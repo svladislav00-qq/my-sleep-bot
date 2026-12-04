@@ -112,6 +112,19 @@ func (s *ReminderService) DeleteUser(ctx context.Context, userID int64) error {
 	return nil
 }
 
+func (s *ReminderService) GetUser(ctx context.Context, userID int64) (*storage.User, error) {
+	user, err := s.user.GetUser(ctx, s.db, userID)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return nil, ErrUserNotFound
+		}
+
+		return nil, fmt.Errorf("failed to get user: %w", err)
+	}
+
+	return user, nil
+}
+
 func (s *ReminderService) CreateReminder(ctx context.Context, text string, userID int64) error {
 	localTime, err := storage.ParseLocalTime(text)
 	if err != nil {
