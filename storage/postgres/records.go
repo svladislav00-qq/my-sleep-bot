@@ -14,7 +14,7 @@ type Storage struct {
 	db *sql.DB
 }
 
-func New(dsn string) (*Storage, error) {
+func NewRecordRepo(dsn string) (*Storage, error) {
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("can't open database: %w", err)
@@ -26,6 +26,10 @@ func New(dsn string) (*Storage, error) {
 	}
 
 	return &Storage{db: db}, nil
+}
+
+func (s *Storage) DB() *sql.DB {
+	return s.db
 }
 
 func (s *Storage) SaveRecord(ctx context.Context, record *storage.SleepRecord) error {
@@ -127,6 +131,44 @@ func (s *Storage) Init(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, q)
 	if err != nil {
 		return fmt.Errorf("can't create table: %w", err)
+	}
+
+	return nil
+}
+
+func (s *Storage) SaveRecords(ctx context.Context, records []storage.SleepRecord) error {
+	if len(records) == 0 {
+		return fmt.Errorf("records can't be empty")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+
+	defer tx.Rollback()
+
+	query := `INSERT INTO records (user_id, fell_sleep, woke_up) 
+	VALUES ($1, $2, $3)
+	RETURNING id
+	`
+
+	for _, record := range records {
+		_, err := tx.ExecContext(
+			ctx,
+			query,
+			record.UserID,
+			record.FellAsleepAT,
+			record.WokeUpAt,
+		)
+
+		if err != nil {
+			return fmt.Errorf("save sleep record: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
 	}
 
 	return nil

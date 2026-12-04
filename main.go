@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	tgClient "github.com/svladilsav00-qq/my-sleep-bot/clients/telegram"
 	eventconsumer "github.com/svladilsav00-qq/my-sleep-bot/consumer/event_consumer.go"
 	"github.com/svladilsav00-qq/my-sleep-bot/events/telegram"
+	"github.com/svladilsav00-qq/my-sleep-bot/notification"
 	"github.com/svladilsav00-qq/my-sleep-bot/storage/postgres"
 )
 
@@ -27,26 +32,70 @@ func main() {
 		log.Fatal("TELEGRAM_TOKEN not set")
 	}
 
-	s, err := postgres.New(dbURL)
+	ctx, stop := signal.NotifyContext(
+		context.Background(),
+		os.Interrupt,
+		syscall.SIGTERM,
+	)
+	defer stop()
+
+	s, err := postgres.NewRecordRepo(dbURL)
 	if err != nil {
 		log.Fatal("can't connect to storage: ", err)
 	}
+	defer s.DB().Close()
 
-	if err := s.Init(context.TODO()); err != nil {
+	if err := s.Init(ctx); err != nil {
 		log.Fatal("can't init storage: ", err)
 	}
 
+	telegramClient := tgClient.New(tgBotHost, token)
+
+	db := s.DB()
+
+	userRepo := postgres.NewUserRepo()
+	reminderRepo := postgres.NewReminderRepo()
+
+	reminderService := notification.NewReminderService(userRepo, reminderRepo, db, notification.RealClock{})
+
 	eventsProcessor := telegram.New(
-		tgClient.New(tgBotHost, token),
+		telegramClient,
 		s,
+		reminderService,
 	)
 
 	log.Printf("service started")
 
+	worker := notification.NewReminderWorker(reminderService, telegramClient)
 	consumer := eventconsumer.New(eventsProcessor, eventsProcessor, batchSize)
+	scheduler := notification.NewReminderScheduler(worker, 15*time.Second)
 
-	if err := consumer.Start(); err != nil {
-		log.Fatal("service is stopped", err)
+	schedulerErr := make(chan error, 1)
+	consumerErr := make(chan error, 1)
+	go func() {
+		schedulerErr <- scheduler.Run(ctx)
+	}()
+
+	go func() {
+		consumerErr <- consumer.Start(ctx)
+	}()
+
+	select {
+	case err := <-schedulerErr:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("worker stopped: %v", err)
+		}
+	case err := <-consumerErr:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("consumer stopped: %v", err)
+		}
+	case <-ctx.Done():
+		log.Println("shutdown signal received")
 	}
+
+	stop()
+
+	<-schedulerErr
+	<-consumerErr
 
 }
