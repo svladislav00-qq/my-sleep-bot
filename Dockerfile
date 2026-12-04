@@ -12,5 +12,6 @@ FROM alpine:3.22
 
 WORKDIR /app
 COPY --from=builder /sleep-bot ./sleep-bot
+COPY --from=builder /app/migrations ./migrations
 
 CMD [ "./sleep-bot" ]

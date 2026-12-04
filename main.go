@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pressly/goose"
 	tgClient "github.com/svladilsav00-qq/my-sleep-bot/clients/telegram"
 	eventconsumer "github.com/svladilsav00-qq/my-sleep-bot/consumer/event_consumer.go"
 	"github.com/svladilsav00-qq/my-sleep-bot/events/telegram"
@@ -52,6 +53,10 @@ func main() {
 	telegramClient := tgClient.New(tgBotHost, token)
 
 	db := s.DB()
+
+	if err := goose.Up(db, "migrations"); err != nil {
+		log.Fatal("failed to run migrations: ", err)
+	}
 
 	userRepo := postgres.NewUserRepo()
 	reminderRepo := postgres.NewReminderRepo()
