@@ -80,6 +80,7 @@ func (p *Processor) Process(ctx context.Context, event events.Event) error {
 }
 
 func (p *Processor) processMessage(ctx context.Context, event events.Event) error {
+	log.Printf("MESSAGE HANDLER: text=%q", event.Text)
 	meta, err := meta(event)
 	if err != nil {
 		return e.Wrap("can't process message", err)
@@ -176,6 +177,7 @@ func fetchText(upd telegram.Update) string {
 }
 
 func (p *Processor) processCallback(ctx context.Context, event events.Event) error {
+	log.Printf("CALLBACK HANDLER: text=%q", event.Text)
 	meta, err := meta(event)
 	if err != nil {
 		return e.Wrap("can't process callback", err)

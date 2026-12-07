@@ -133,13 +133,17 @@ func (p *Processor) setReminder(ctx context.Context, chatID, userID int64, text 
 		switch text {
 		case "setReminder:ok":
 			pr.timeZone = "Europe/Moscow"
-			pr.step = "setup_local_time"
+			log.Printf("Creating user: id=%d timezone=%s", userID, pr.timeZone)
 
 			err := p.reminderService.CreateUser(ctx, pr.timeZone, userID)
 			if err != nil {
+				log.Printf("CreateUser ERROR: %+v", err)
 				return p.tg.SendMessage(ctx, chatID, msgErrorReminder)
 			}
 
+			log.Printf("CreateUser SUCCESS: userID=%d", userID)
+
+			pr.step = "setup_local_time"
 			p.setPreparingReminder(userID, pr)
 
 			keyboard := telegram.InlineKeyboardMarkup{
@@ -149,16 +153,24 @@ func (p *Processor) setReminder(ctx context.Context, chatID, userID int64, text 
 					},
 				},
 			}
+
+			log.Printf("Reminder state updated: userID=%d step=%s", userID, pr.step)
+
 			return p.tg.SendMessageWithButton(ctx, chatID, msgLocalTime, keyboard)
 
 		case "setReminder:no":
 			pr.timeZone = "Europe/Moscow"
-			pr.step = "setup_local_time"
+			log.Printf("Creating user: id=%d timezone=%s", userID, pr.timeZone)
 
 			err := p.reminderService.CreateUser(ctx, pr.timeZone, userID)
 			if err != nil {
+				log.Printf("CreateUser ERROR: %+v", err)
 				return p.tg.SendMessage(ctx, chatID, msgErrorReminder)
 			}
+
+			log.Printf("CreateUser SUCCESS: userID=%d", userID)
+
+			pr.step = "setup_local_time"
 
 			p.setPreparingReminder(userID, pr)
 
@@ -169,6 +181,8 @@ func (p *Processor) setReminder(ctx context.Context, chatID, userID int64, text 
 					},
 				},
 			}
+
+			log.Printf("Reminder state updated: userID=%d step=%s", userID, pr.step)
 
 			return p.tg.SendMessageWithButton(ctx, chatID, msgOnlyMoscow, keyboard)
 
