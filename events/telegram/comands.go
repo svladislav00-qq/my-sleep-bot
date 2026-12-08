@@ -615,7 +615,7 @@ func (p *Processor) addMany(ctx context.Context, chatID, userID int64, text stri
 func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text string) (err error) {
 	defer func() { err = e.WrapIfErr("can't do command: save simply", err) }()
 
-	if strings.TrimSpace(text) == "/addSimply" {
+	if strings.TrimSpace(text) == "/addsimply" {
 		p.mu.Lock()
 		p.preparingRecord[userID] = PreparingRecord{
 			userID: userID,

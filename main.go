@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pressly/goose"
 	tgClient "github.com/svladilsav00-qq/my-sleep-bot/clients/telegram"
 	eventconsumer "github.com/svladilsav00-qq/my-sleep-bot/consumer/event_consumer.go"
 	"github.com/svladilsav00-qq/my-sleep-bot/events/telegram"
@@ -22,7 +23,7 @@ const (
 )
 
 func main() {
-	dbURL := os.Getenv("DATABASE_URL_LOCAL") // для локльного подключения без докера запусти с DATABASE_URL_LOCAL
+	dbURL := os.Getenv("DATABASE_URL") // для локльного подключения без докера запусти с DATABASE_URL_LOCAL
 	if dbURL == "" {
 		log.Fatal("no db dsn")
 	}
@@ -45,13 +46,13 @@ func main() {
 	}
 	defer s.DB().Close()
 
-	if err := s.Init(ctx); err != nil {
-		log.Fatal("can't init storage: ", err)
-	}
-
 	telegramClient := tgClient.New(tgBotHost, token)
 
 	db := s.DB()
+
+	if err := goose.Up(db, "migrations"); err != nil {
+		log.Fatal("failed to run migrations: ", err)
+	}
 
 	userRepo := postgres.NewUserRepo()
 	reminderRepo := postgres.NewReminderRepo()
