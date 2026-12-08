@@ -1,3 +1,7 @@
 .env
 todo.txt
 coverage.out
+*.sql
+*.dump
+backups/
+backup/
