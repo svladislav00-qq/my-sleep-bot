@@ -17,7 +17,7 @@ import (
 type Processor struct {
 	tg              *telegram.Client
 	offset          int
-	storage         storage.Storage
+	storage         storage.RecordStorage
 	reminderService *notification.ReminderService
 
 	preparingReminder map[int64]PreparingReminder
@@ -36,7 +36,7 @@ var (
 	ErrUnknownMetaType  = errors.New("unknown meta type")
 )
 
-func New(client *telegram.Client, storage storage.Storage, reminderService *notification.ReminderService) *Processor {
+func New(client *telegram.Client, storage storage.RecordStorage, reminderService *notification.ReminderService) *Processor {
 	return &Processor{
 		tg:                client,
 		storage:           storage,

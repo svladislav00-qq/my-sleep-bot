@@ -63,7 +63,7 @@ func (s *Storage) EditRecord(ctx context.Context, record *storage.SleepRecord) e
 	}
 
 	if count == 0 {
-		return sql.ErrNoRows
+		return storage.ErrRecordNotFound
 	}
 
 	return nil
@@ -84,7 +84,7 @@ func (s *Storage) RemoveRecord(ctx context.Context, userID, recordID int64) erro
 	}
 
 	if count == 0 {
-		return sql.ErrNoRows
+		return storage.ErrRecordNotFound
 	}
 
 	return nil
@@ -92,7 +92,7 @@ func (s *Storage) RemoveRecord(ctx context.Context, userID, recordID int64) erro
 
 func (s *Storage) GetRecords(ctx context.Context, userID int64, from, to time.Time) ([]storage.SleepRecord, error) {
 	q := `
-		SELECT fell_sleep, woke_up FROM records
+		SELECT id, fell_sleep, woke_up FROM records
 		WHERE user_id = $1 AND fell_sleep >= $2 AND fell_sleep < $3
 		ORDER BY fell_sleep
 	`
@@ -103,10 +103,10 @@ func (s *Storage) GetRecords(ctx context.Context, userID int64, from, to time.Ti
 	}
 	defer rows.Close()
 
-	var records []storage.SleepRecord
+	records := make([]storage.SleepRecord, 0)
 	for rows.Next() {
 		var record storage.SleepRecord
-		if err := rows.Scan(&record.FellAsleepAT, &record.WokeUpAt); err != nil {
+		if err := rows.Scan(&record.ID, &record.FellAsleepAT, &record.WokeUpAt); err != nil {
 			return nil, fmt.Errorf("can't get records: %w", err)
 		}
 
@@ -120,25 +120,9 @@ func (s *Storage) GetRecords(ctx context.Context, userID int64, from, to time.Ti
 	return records, nil
 }
 
-func (s *Storage) Init(ctx context.Context) error {
-	q := `CREATE TABLE IF NOT EXISTS records (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    user_id BIGINT NOT NULL,
-    fell_sleep TIMESTAMPTZ NOT NULL,
-    woke_up TIMESTAMPTZ NOT NULL
-	)`
-
-	_, err := s.db.ExecContext(ctx, q)
-	if err != nil {
-		return fmt.Errorf("can't create table: %w", err)
-	}
-
-	return nil
-}
-
 func (s *Storage) SaveRecords(ctx context.Context, records []storage.SleepRecord) error {
 	if len(records) == 0 {
-		return fmt.Errorf("records can't be empty")
+		return storage.ErrRecordsEmpty
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -172,4 +156,34 @@ func (s *Storage) SaveRecords(ctx context.Context, records []storage.SleepRecord
 	}
 
 	return nil
+}
+
+func (s *Storage) GetAllRecords(ctx context.Context, userID int64) ([]storage.SleepRecord, error) {
+	q := `
+		SELECT id, fell_sleep, woke_up FROM records
+		WHERE user_id = $1
+		ORDER BY fell_sleep
+	`
+
+	rows, err := s.db.QueryContext(ctx, q, userID)
+	if err != nil {
+		return nil, fmt.Errorf("can't get records: %w", err)
+	}
+	defer rows.Close()
+
+	records := make([]storage.SleepRecord, 0)
+	for rows.Next() {
+		var record storage.SleepRecord
+		if err := rows.Scan(&record.ID, &record.FellAsleepAT, &record.WokeUpAt); err != nil {
+			return nil, fmt.Errorf("failed to scan records: %w", err)
+		}
+
+		records = append(records, record)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("can't get records: %w", err)
+	}
+
+	return records, nil
 }

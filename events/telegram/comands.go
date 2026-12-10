@@ -965,7 +965,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 
 			errorMessage = validateSleepInterval(pr.sleepTime, wakeTime)
 			if errorMessage != "" {
-				p.tg.SendMessage(ctx, chatID, errorMessage)
+				return p.tg.SendMessage(ctx, chatID, errorMessage)
 			}
 
 			pr.wakeTime = wakeTime
