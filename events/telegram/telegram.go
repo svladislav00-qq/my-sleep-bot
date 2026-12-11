@@ -6,19 +6,31 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/svladilsav00-qq/my-sleep-bot/clients/telegram"
 	"github.com/svladilsav00-qq/my-sleep-bot/events"
 	"github.com/svladilsav00-qq/my-sleep-bot/lib/e"
-	"github.com/svladilsav00-qq/my-sleep-bot/notification"
 	"github.com/svladilsav00-qq/my-sleep-bot/storage"
 )
+
+type ReminderService interface {
+	CreateUser(ctx context.Context, timeZone string, userID int64) error
+	GetUser(ctx context.Context, userID int64) (*storage.User, error)
+	CreateReminder(ctx context.Context, text string, userID int64) error
+}
+
+type RecordService interface {
+	SaveRecord(ctx context.Context, record *storage.SleepRecord) error
+	SaveRecords(ctx context.Context, records []storage.SleepRecord) error
+	GetRecords(ctx context.Context, userID int64, from, to time.Time) ([]storage.SleepRecord, error)
+}
 
 type Processor struct {
 	tg              *telegram.Client
 	offset          int
-	storage         storage.RecordStorage
-	reminderService *notification.ReminderService
+	recordService   RecordService
+	reminderService ReminderService
 
 	preparingReminder map[int64]PreparingReminder
 	preparingRecord   map[int64]PreparingRecord
@@ -36,10 +48,10 @@ var (
 	ErrUnknownMetaType  = errors.New("unknown meta type")
 )
 
-func New(client *telegram.Client, storage storage.RecordStorage, reminderService *notification.ReminderService) *Processor {
+func New(client *telegram.Client, recordService RecordService, reminderService ReminderService) *Processor {
 	return &Processor{
 		tg:                client,
-		storage:           storage,
+		recordService:     recordService,
 		preparingRecord:   make(map[int64]PreparingRecord),
 		preparingStat:     make(map[int64]PreparingStat),
 		preparingReminder: make(map[int64]PreparingReminder),

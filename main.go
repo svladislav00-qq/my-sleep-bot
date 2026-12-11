@@ -14,6 +14,7 @@ import (
 	eventconsumer "github.com/svladilsav00-qq/my-sleep-bot/consumer/event_consumer.go"
 	"github.com/svladilsav00-qq/my-sleep-bot/events/telegram"
 	"github.com/svladilsav00-qq/my-sleep-bot/notification"
+	"github.com/svladilsav00-qq/my-sleep-bot/records"
 	"github.com/svladilsav00-qq/my-sleep-bot/storage/postgres"
 )
 
@@ -58,10 +59,11 @@ func main() {
 	reminderRepo := postgres.NewReminderRepo()
 
 	reminderService := notification.NewReminderService(userRepo, reminderRepo, db, notification.RealClock{})
+	recordService := records.NewRecordService(s)
 
 	eventsProcessor := telegram.New(
 		telegramClient,
-		s,
+		recordService,
 		reminderService,
 	)
 

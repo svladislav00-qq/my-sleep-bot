@@ -56,6 +56,12 @@ const layout = "02.01.2006 15:04"
 
 var userLocation = time.FixedZone("MSK", 3*60*60)
 
+var rusMonth = [...]string{
+	"января", "февраля", "марта", "апреля",
+	"мая", "июня", "июля", "августа",
+	"сентября", "октября", "ноября", "декабря",
+}
+
 func (p *Processor) doCmd(ctx context.Context, text string, chatID int64, userID int64) error {
 	text = strings.TrimSpace(text)
 
@@ -316,8 +322,10 @@ func (p *Processor) handleWakeTime(ctx context.Context, chatID, userID int64, te
 
 		summary := fmt.Sprintf(
 			"Проверь запись: %s - %s. Продолжительность сна : %d ч %d мин. Всё верно? да/нет",
-			pr.proposedSleepTime.Format("02.01.2006 15:04"),
-			pr.proposedWakeTime.Format("02.01.2006 15:04"),
+			// pr.proposedSleepTime.Format("02.01.2006 15:04"),
+			formateSleepDate(pr.proposedSleepTime),
+			formateSleepDate(pr.proposedWakeTime),
+			// pr.proposedWakeTime.Format("02.01.2006 15:04"),
 			int(duration.Hours()),
 			int(duration.Minutes())%60,
 		)
@@ -432,7 +440,7 @@ func (p *Processor) handleConfirm(ctx context.Context, chatID, userID int64, tex
 		WokeUpAt:     wakeTime,
 	}
 
-	if err := p.storage.SaveRecord(context.Background(), &record); err != nil {
+	if err := p.recordService.SaveRecord(ctx, &record); err != nil {
 		return err
 	}
 
@@ -514,7 +522,7 @@ func (p *Processor) handleChoseEdit(ctx context.Context, chatID, userID int64, t
 func (p *Processor) addMany(ctx context.Context, chatID, userID int64, text string) (err error) {
 	defer func() { err = e.WrapIfErr("can't do command: save many", err) }()
 
-	if strings.TrimSpace(text) == "/addMany" {
+	if strings.TrimSpace(text) == "/addmany" {
 		p.mu.Lock()
 		p.preparingRecord[userID] = PreparingRecord{
 			userID:  userID,
@@ -597,7 +605,7 @@ func (p *Processor) addMany(ctx context.Context, chatID, userID int64, text stri
 			summary.WriteString(period)
 		}
 
-		if err := p.storage.SaveRecords(context.Background(), records); err != nil {
+		if err := p.recordService.SaveRecords(ctx, records); err != nil {
 			return err
 		}
 
@@ -986,8 +994,10 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 
 			summary := fmt.Sprintf(
 				"Сохранить запись: %s - %s?\nПродолжительность сна : %d ч %d мин.",
-				pr.sleepTime.Format("02.01.2006 15:04"),
-				pr.wakeTime.Format("02.01.2006 15:04"),
+				formateSleepDate(pr.sleepTime),
+				formateSleepDate(pr.wakeTime),
+				// pr.sleepTime.Format("02.01.2006 15:04"),
+				// pr.wakeTime.Format("02.01.2006 15:04"),
 				int(duration.Hours()),
 				int(duration.Minutes())%60,
 			)
@@ -997,13 +1007,14 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 
 	case "confirm_simply":
 		if pr.mode == "create" {
-			if text == "addSimply:no" {
+			switch text {
+			case "addSimply:no":
 				p.mu.Lock()
 				delete(p.preparingRecord, userID)
 				p.mu.Unlock()
 
 				return p.tg.SendMessage(ctx, chatID, msgCancelRecord)
-			} else if text == "addSimply:ok" {
+			case "addSimply:ok":
 				sleepTime := pr.sleepTime
 				wakeTime := pr.wakeTime
 
@@ -1013,7 +1024,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 					WokeUpAt:     wakeTime,
 				}
 
-				if err := p.storage.SaveRecord(context.Background(), &record); err != nil {
+				if err := p.recordService.SaveRecord(ctx, &record); err != nil {
 					return err
 				}
 
@@ -1028,7 +1039,7 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 					int(duration.Minutes())%60,
 				))
 
-			} else {
+			default:
 				return p.tg.SendMessage(ctx, chatID, "Выбери действие кнопкой выше")
 			}
 		}
@@ -1079,7 +1090,7 @@ func (p *Processor) stat(ctx context.Context, userID, chatID int64, text string)
 			return p.tg.SendMessage(ctx, chatID, msgStatErr)
 		}
 
-		records, err := p.storage.GetRecords(context.Background(), userID, from, to)
+		records, err := p.recordService.GetRecords(ctx, userID, from, to)
 		if err != nil {
 			return err
 		}
@@ -1151,8 +1162,10 @@ func (p *Processor) showConfirmation(ctx context.Context, chatID int64, sleepTim
 
 	summary := fmt.Sprintf(
 		"Проверь запись: %s - %s.\nПродолжительность сна : %d ч %d мин. Всё верно?",
-		sleepTime.Format("02.01.2006 15:04"),
-		wakeTime.Format("02.01.2006 15:04"),
+		formateSleepDate(sleepTime),
+		formateSleepDate(wakeTime),
+		// sleepTime.Format("02.01.2006 15:04"),
+		// wakeTime.Format("02.01.2006 15:04"),
 		int(duration.Hours()),
 		int(duration.Minutes())%60,
 	)
@@ -1306,16 +1319,16 @@ func parseSleepRecords(input string) ([]manyTime, error) {
 
 		startTime, err := time.ParseInLocation(layout, strings.TrimRight(dates[0], " "), time.Local)
 		if err != nil {
-			return nil, fmt.Errorf("%d. Не удалось прочитать время: %w", i+1, err)
+			return nil, fmt.Errorf("%d. Не удалось прочитать время засыпания. Укажи его в формате ДД.ММ.ГГГГ ЧЧ:ММ", i+1)
 		}
 
 		endTime, err := time.ParseInLocation(layout, strings.TrimSpace(dates[1]), time.Local)
 		if err != nil {
-			return nil, fmt.Errorf("%d. Не удалось прочитать время: %w", i+1, err)
+			return nil, fmt.Errorf("%d. Не удалось прочитать время пробуждения. Укажи его в формате ДД.ММ.ГГГГ ЧЧ:ММ", i+1)
 		}
 
 		if !endTime.After(startTime) {
-			return nil, fmt.Errorf("%d. %s - %s время пробуждения должно быть после времени отхода ко сну", i, startTime.Format(layout), endTime.Format(layout))
+			return nil, fmt.Errorf("%d. %s - %s время пробуждения должно быть после времени отхода ко сну", i+1, startTime.Format(layout), endTime.Format(layout))
 		}
 
 		sleepRecord := manyTime{
@@ -1327,4 +1340,17 @@ func parseSleepRecords(input string) ([]manyTime, error) {
 	}
 
 	return res, nil
+}
+
+func formateSleepDate(t time.Time) string {
+	t = t.In(userLocation)
+
+	return fmt.Sprintf(
+		"%d %s %d, %02d:%02d",
+		t.Day(),
+		rusMonth[t.Month()-1],
+		t.Year(),
+		t.Hour(),
+		t.Minute(),
+	)
 }
