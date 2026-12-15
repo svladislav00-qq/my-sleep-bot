@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +23,10 @@ type RecordService interface {
 	SaveRecord(ctx context.Context, record *storage.SleepRecord) error
 	SaveRecords(ctx context.Context, records []storage.SleepRecord) error
 	GetRecords(ctx context.Context, userID int64, from, to time.Time) ([]storage.SleepRecord, error)
+	RemoveRecord(ctx context.Context, userID, recordID int64) error
+	EditRecord(ctx context.Context, record *storage.SleepRecord) error
+	GetLastRecords(ctx context.Context, userID int64, limit int) ([]storage.SleepRecord, error)
+	GetAllRecords(ctx context.Context, userID int64) ([]storage.SleepRecord, error)
 }
 
 type Processor struct {
@@ -32,6 +35,7 @@ type Processor struct {
 	recordService   RecordService
 	reminderService ReminderService
 
+	PreparingCheck    map[int64]PreparingCheck
 	preparingReminder map[int64]PreparingReminder
 	preparingRecord   map[int64]PreparingRecord
 	preparingStat     map[int64]PreparingStat
@@ -52,6 +56,7 @@ func New(client *telegram.Client, recordService RecordService, reminderService R
 	return &Processor{
 		tg:                client,
 		recordService:     recordService,
+		PreparingCheck:    make(map[int64]PreparingCheck),
 		preparingRecord:   make(map[int64]PreparingRecord),
 		preparingStat:     make(map[int64]PreparingStat),
 		preparingReminder: make(map[int64]PreparingReminder),
@@ -92,7 +97,6 @@ func (p *Processor) Process(ctx context.Context, event events.Event) error {
 }
 
 func (p *Processor) processMessage(ctx context.Context, event events.Event) error {
-	log.Printf("MESSAGE HANDLER: text=%q", event.Text)
 	meta, err := meta(event)
 	if err != nil {
 		return e.Wrap("can't process message", err)
@@ -103,20 +107,6 @@ func (p *Processor) processMessage(ctx context.Context, event events.Event) erro
 	p.mu.Lock()
 	_, isPreparingReminder := p.preparingReminder[meta.UserID]
 	p.mu.Unlock()
-
-	log.Printf(
-		"ROUTER: userID=%d text=%q isPreparingReminder=%t",
-		meta.UserID,
-		text,
-		isPreparingReminder,
-	)
-
-	log.Printf(
-		"ROUTER: userID=%d text=%q isPreparingReminder=%t",
-		meta.UserID,
-		text,
-		isPreparingReminder,
-	)
 
 	switch {
 	case text == setReminderCMD:
@@ -189,7 +179,6 @@ func fetchText(upd telegram.Update) string {
 }
 
 func (p *Processor) processCallback(ctx context.Context, event events.Event) error {
-	log.Printf("CALLBACK HANDLER: text=%q", event.Text)
 	meta, err := meta(event)
 	if err != nil {
 		return e.Wrap("can't process callback", err)

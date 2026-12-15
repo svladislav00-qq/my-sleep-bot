@@ -130,6 +130,66 @@ func (_c *MockRecordStorage_GetAllRecords_Call) RunAndReturn(run func(context.Co
 	return _c
 }
 
+// GetLastRecords provides a mock function with given fields: ctx, userID, limit
+func (_m *MockRecordStorage) GetLastRecords(ctx context.Context, userID int64, limit int) ([]storage.SleepRecord, error) {
+	ret := _m.Called(ctx, userID, limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetLastRecords")
+	}
+
+	var r0 []storage.SleepRecord
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, int64, int) ([]storage.SleepRecord, error)); ok {
+		return rf(ctx, userID, limit)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, int64, int) []storage.SleepRecord); ok {
+		r0 = rf(ctx, userID, limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]storage.SleepRecord)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, int64, int) error); ok {
+		r1 = rf(ctx, userID, limit)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockRecordStorage_GetLastRecords_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetLastRecords'
+type MockRecordStorage_GetLastRecords_Call struct {
+	*mock.Call
+}
+
+// GetLastRecords is a helper method to define mock.On call
+//   - ctx context.Context
+//   - userID int64
+//   - limit int
+func (_e *MockRecordStorage_Expecter) GetLastRecords(ctx interface{}, userID interface{}, limit interface{}) *MockRecordStorage_GetLastRecords_Call {
+	return &MockRecordStorage_GetLastRecords_Call{Call: _e.mock.On("GetLastRecords", ctx, userID, limit)}
+}
+
+func (_c *MockRecordStorage_GetLastRecords_Call) Run(run func(ctx context.Context, userID int64, limit int)) *MockRecordStorage_GetLastRecords_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(int64), args[2].(int))
+	})
+	return _c
+}
+
+func (_c *MockRecordStorage_GetLastRecords_Call) Return(_a0 []storage.SleepRecord, _a1 error) *MockRecordStorage_GetLastRecords_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockRecordStorage_GetLastRecords_Call) RunAndReturn(run func(context.Context, int64, int) ([]storage.SleepRecord, error)) *MockRecordStorage_GetLastRecords_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetRecords provides a mock function with given fields: ctx, userID, from, to
 func (_m *MockRecordStorage) GetRecords(ctx context.Context, userID int64, from time.Time, to time.Time) ([]storage.SleepRecord, error) {
 	ret := _m.Called(ctx, userID, from, to)

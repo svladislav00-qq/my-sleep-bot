@@ -422,3 +422,80 @@ func TestSaveRecordsDBError(t *testing.T) {
 	require.ErrorIs(t, err, dbErr)
 	require.ErrorContains(t, err, "failed to save many records")
 }
+
+func TestGetLastRecordsSuccess(t *testing.T) {
+
+	loc, err := time.LoadLocation("Europe/Moscow")
+	require.NoError(t, err)
+
+	records := []storage.SleepRecord{
+		{
+			ID:           10,
+			UserID:       123,
+			FellAsleepAT: time.Date(2026, 11, 11, 23, 00, 0, 0, loc),
+			WokeUpAt:     time.Date(2026, 11, 12, 8, 0, 0, 0, loc),
+		},
+		{
+			ID:           11,
+			UserID:       123,
+			FellAsleepAT: time.Date(2026, 11, 10, 23, 00, 0, 0, loc),
+			WokeUpAt:     time.Date(2026, 11, 11, 8, 0, 0, 0, loc),
+		},
+		{
+			ID:           12,
+			UserID:       123,
+			FellAsleepAT: time.Date(2026, 11, 9, 23, 00, 0, 0, loc),
+			WokeUpAt:     time.Date(2026, 11, 10, 8, 0, 0, 0, loc),
+		},
+	}
+
+	userID := int64(123)
+	limit := 3
+
+	ctx := context.Background()
+
+	recordsStorage := mocks.NewMockRecordStorage(t)
+
+	recordsStorage.EXPECT().GetLastRecords(mock.Anything, userID, limit).Return(records, nil).Once()
+
+	recordService := NewRecordService(recordsStorage)
+
+	got, err := recordService.GetLastRecords(ctx, userID, limit)
+	require.NoError(t, err)
+	require.NotEmpty(t, got)
+	require.Equal(t, records, got)
+}
+
+func TestGetLastRecordsEmpty(t *testing.T) {
+	records := make([]storage.SleepRecord, 0)
+
+	ctx := context.Background()
+
+	recordsStorage := mocks.NewMockRecordStorage(t)
+
+	recordsStorage.EXPECT().GetLastRecords(mock.Anything, mock.Anything, mock.Anything).Return(records, nil).Once()
+
+	recordService := NewRecordService(recordsStorage)
+
+	got, err := recordService.GetLastRecords(ctx, 123, 10)
+	require.NoError(t, err)
+	require.Empty(t, got)
+}
+
+func TestGetLastRecordsDBError(t *testing.T) {
+	dbErr := errors.New("expected data base error")
+
+	ctx := context.Background()
+
+	recordsStorage := mocks.NewMockRecordStorage(t)
+
+	recordsStorage.EXPECT().GetLastRecords(mock.Anything, mock.Anything, mock.Anything).Return(nil, dbErr).Once()
+
+	recordService := NewRecordService(recordsStorage)
+
+	got, err := recordService.GetLastRecords(ctx, 123, 10)
+	require.Error(t, err, dbErr)
+	require.Empty(t, got)
+
+	require.ErrorContains(t, err, "failed to get last records:")
+}

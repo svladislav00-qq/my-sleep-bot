@@ -15,6 +15,7 @@ type RecordStorage interface {
 	GetRecords(ctx context.Context, userID int64, from, to time.Time) ([]SleepRecord, error)
 	SaveRecords(ctx context.Context, records []SleepRecord) error
 	GetAllRecords(ctx context.Context, userID int64) ([]SleepRecord, error)
+	GetLastRecords(ctx context.Context, userID int64, limit int) ([]SleepRecord, error)
 }
 
 type ReminderStorage interface {

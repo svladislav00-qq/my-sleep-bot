@@ -187,3 +187,40 @@ func (s *Storage) GetAllRecords(ctx context.Context, userID int64) ([]storage.Sl
 
 	return records, nil
 }
+
+func (s *Storage) GetLastRecords(ctx context.Context, userID int64, limit int) ([]storage.SleepRecord, error) {
+	q := `
+		SELECT id, fell_sleep, woke_up FROM (
+			SELECT id, fell_sleep, woke_up 
+			FROM records
+			WHERE user_id = $1
+			ORDER BY fell_sleep DESC, id DESC
+			LIMIT $2
+		) AS recent
+		ORDER BY fell_sleep ASC, id ASC;
+	`
+
+	rows, err := s.db.QueryContext(ctx, q, userID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("can't get records: %w", err)
+	}
+
+	defer rows.Close()
+
+	records := make([]storage.SleepRecord, 0)
+
+	for rows.Next() {
+		var record storage.SleepRecord
+		if err := rows.Scan(&record.ID, &record.FellAsleepAT, &record.WokeUpAt); err != nil {
+			return nil, fmt.Errorf("failed to scan records: %w", err)
+		}
+
+		records = append(records, record)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("can't get records: %w", err)
+	}
+
+	return records, nil
+}

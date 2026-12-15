@@ -16,6 +16,8 @@ type RecordService struct {
 var (
 	ErrNoRecords    = errors.New("no records found")
 	ErrEmptyRecords = errors.New("records can't be empty")
+	ErrInvalidIndex = errors.New("unexpected index")
+	ErrInvalidText  = errors.New("failed to parse text in int")
 )
 
 func NewRecordService(record storage.RecordStorage) *RecordService {
@@ -87,3 +89,27 @@ func (s *RecordService) SaveRecords(ctx context.Context, records []storage.Sleep
 
 	return nil
 }
+
+func (s *RecordService) GetLastRecords(ctx context.Context, userID int64, limit int) ([]storage.SleepRecord, error) {
+	records, err := s.record.GetLastRecords(ctx, userID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get last records: %w", err)
+	}
+
+	return records, nil
+}
+
+// func RecordIDFromText(text string, records []storage.SleepRecord) (int64, error) {
+// 	index, err := strconv.Atoi(text)
+// 	if err != nil {
+// 		return -1, ErrInvalidText
+// 	}
+
+// 	index -= 1
+
+// 	if index < 0 || index >= len(records) {
+// 		return -1, ErrInvalidIndex
+// 	}
+
+// 	return records[index].ID, nil
+// }
