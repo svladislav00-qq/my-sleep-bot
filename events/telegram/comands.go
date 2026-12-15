@@ -23,6 +23,7 @@ const (
 	StatCmd         = "/stat"
 	RecordInfoCMD   = "/recordInfo"
 	reminderInfoCMD = "/reminderInfo"
+	checkRecordsCMD = "/checkrecords"
 )
 
 type PreparingRecord struct {
@@ -52,6 +53,18 @@ type PreparingStat struct {
 	step   string
 }
 
+type PreparingCheck struct {
+	userID  int64
+	step    string
+	records []storage.SleepRecord
+
+	limit int
+	all   bool
+
+	editRecord    storage.SleepRecord
+	pendingRecord storage.SleepRecord
+}
+
 const layout = "02.01.2006 15:04"
 
 var userLocation = time.FixedZone("MSK", 3*60*60)
@@ -70,7 +83,12 @@ func (p *Processor) doCmd(ctx context.Context, text string, chatID int64, userID
 	p.mu.Lock()
 	pr, isPreparing := p.preparingRecord[userID]
 	_, isPreparingStat := p.preparingStat[userID]
+	_, isPreparingCheck := p.PreparingCheck[userID]
 	p.mu.Unlock()
+
+	if text == checkRecordsCMD || isPreparingCheck {
+		return p.checkRecords(ctx, chatID, userID, text)
+	}
 
 	if isPreparing && text != addTimeCmd {
 		if pr.step == "sleep_time_simply" ||
@@ -322,10 +340,8 @@ func (p *Processor) handleWakeTime(ctx context.Context, chatID, userID int64, te
 
 		summary := fmt.Sprintf(
 			"Проверь запись: %s - %s. Продолжительность сна : %d ч %d мин. Всё верно? да/нет",
-			// pr.proposedSleepTime.Format("02.01.2006 15:04"),
 			formateSleepDate(pr.proposedSleepTime),
 			formateSleepDate(pr.proposedWakeTime),
-			// pr.proposedWakeTime.Format("02.01.2006 15:04"),
 			int(duration.Hours()),
 			int(duration.Minutes())%60,
 		)
@@ -996,8 +1012,6 @@ func (p *Processor) addSimply(ctx context.Context, chatID, userID int64, text st
 				"Сохранить запись: %s - %s?\nПродолжительность сна : %d ч %d мин.",
 				formateSleepDate(pr.sleepTime),
 				formateSleepDate(pr.wakeTime),
-				// pr.sleepTime.Format("02.01.2006 15:04"),
-				// pr.wakeTime.Format("02.01.2006 15:04"),
 				int(duration.Hours()),
 				int(duration.Minutes())%60,
 			)
@@ -1072,7 +1086,7 @@ func (p *Processor) stat(ctx context.Context, userID, chatID int64, text string)
 			},
 		}
 
-		return p.tg.SendMessageWithButton(ctx, chatID, msgStat, keyboard) // sendButtonStat
+		return p.tg.SendMessageWithButton(ctx, chatID, msgStat, keyboard)
 	}
 
 	p.mu.Lock()
@@ -1134,13 +1148,652 @@ func (p *Processor) sendReminderInfo(ctx context.Context, chatID int64) error {
 	return p.tg.SendMessage(ctx, chatID, msgReminderInfo)
 }
 
-func parsSleepTime(text string, loc *time.Location) (time.Time, error) {
-	t, err := time.ParseInLocation(layout, strings.TrimSpace(text), loc)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("Ожидаю дату в формате ДД.ММ.ГГГГ ЧЧ:ММ: %w", err)
+func (p *Processor) checkRecords(ctx context.Context, chatID int64, userID int64, text string) (err error) {
+	defer func() { err = e.WrapIfErr("can't do command: check records ", err) }()
+
+	text = strings.TrimSpace(text)
+
+	if strings.TrimSpace(text) == "/checkrecords" {
+		p.mu.Lock()
+		p.PreparingCheck[userID] = PreparingCheck{
+			userID: userID,
+			step:   "choose_quantity",
+		}
+		p.mu.Unlock()
+
+		keyboard := telegram.InlineKeyboardMarkup{
+			Keyboard: [][]telegram.InlineKeyboardButton{
+				{
+					{Text: "10 последних", CallbackData: "check:10"},
+					{Text: "20 последних", CallbackData: "check:20"},
+					{Text: "Все", CallbackData: "check:all"},
+				},
+			},
+		}
+
+		return p.tg.SendMessageWithButton(ctx, chatID, msgCheckQty, keyboard)
 	}
 
-	return t, nil
+	p.mu.Lock()
+	pr, ok := p.PreparingCheck[userID]
+	p.mu.Unlock()
+
+	if !ok {
+		return p.tg.SendMessage(ctx, chatID, "Для проверки записей выбери команду /checkrecords или введи её в чат")
+	}
+
+	switch pr.step {
+	case "choose_quantity":
+		switch text {
+		case "check:10":
+			limit := 10
+
+			records, err := p.recordService.GetLastRecords(ctx, userID, limit)
+			if err != nil {
+				return p.tg.SendMessage(ctx, chatID, "Что-то пошло не так")
+			}
+
+			if len(records) == 0 {
+				p.mu.Lock()
+				delete(p.PreparingCheck, userID)
+				p.mu.Unlock()
+
+				return p.tg.SendMessage(ctx, chatID, msgEmptyRecordsError)
+			}
+
+			var summary strings.Builder
+			fmt.Fprintf(&summary, "Нашёл %d записей\n", len(records))
+
+			for i, record := range records {
+				fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+			}
+
+			summary.WriteString("\n\nВыбери кнопку как хочешь изменить 🤔")
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Удалить записи", CallbackData: "check:Delete"},
+						{Text: "Изменить запись", CallbackData: "check:Edit"},
+						{Text: "Все файн", CallbackData: "check:end"},
+					},
+				},
+			}
+
+			pr.limit = 10
+			pr.all = false
+			pr.step = "choose_edit"
+			pr.records = records
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+
+		case "check:20":
+			limit := 20
+
+			records, err := p.recordService.GetLastRecords(ctx, userID, limit)
+			if err != nil {
+				return p.tg.SendMessage(ctx, chatID, "Что-то пошло не так")
+			}
+
+			if len(records) == 0 {
+				p.mu.Lock()
+				delete(p.PreparingCheck, userID)
+				p.mu.Unlock()
+
+				return p.tg.SendMessage(ctx, chatID, msgEmptyRecordsError)
+			}
+
+			var summary strings.Builder
+			fmt.Fprintf(&summary, "Нашёл %d записей\n", len(records))
+
+			for i, record := range records {
+				fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+			}
+
+			summary.WriteString("\n\nВыбери кнопку как хочешь изменить 🤔")
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Удалить записи", CallbackData: "check:Delete"},
+						{Text: "Изменить запись", CallbackData: "check:Edit"},
+						{Text: "Все файн", CallbackData: "check:end"},
+					},
+				},
+			}
+
+			pr.limit = 20
+			pr.all = false
+			pr.step = "choose_edit"
+			pr.records = records
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+		case "check:all":
+			records, err := p.recordService.GetAllRecords(ctx, userID)
+			if err != nil {
+				return p.tg.SendMessage(ctx, chatID, "Что-то пошло не так")
+			}
+
+			if len(records) == 0 {
+				p.mu.Lock()
+				delete(p.PreparingCheck, userID)
+				p.mu.Unlock()
+
+				return p.tg.SendMessage(ctx, chatID, msgEmptyRecordsError)
+			}
+
+			var summary strings.Builder
+			fmt.Fprintf(&summary, "Нашёл %d записей\n", len(records))
+
+			for i, record := range records {
+				fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+			}
+
+			summary.WriteString("\n\nВыбери кнопку как хочешь изменить 🤔")
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Удалить запись", CallbackData: "check:Delete"},
+						{Text: "Изменить запись", CallbackData: "check:Edit"},
+						{Text: "Все файн", CallbackData: "check:end"},
+					},
+				},
+			}
+
+			pr.all = true
+			pr.limit = 0
+			pr.step = "choose_edit"
+			pr.records = records
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+		default:
+			return p.tg.SendMessage(ctx, chatID, msgChooseButton)
+		}
+
+	case "choose_edit":
+		switch text {
+		case "check:Delete":
+			pr.step = "delete_record"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Отменить удаление", CallbackData: "check:DeleteCancel"},
+					},
+				},
+			}
+
+			return p.tg.SendMessageWithButton(ctx, chatID, msgChooseDelete, keyboard)
+		case "check:Edit":
+			pr.step = "edit_record"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Отменить изменение", CallbackData: "check:EditCancel"},
+					},
+				},
+			}
+
+			return p.tg.SendMessageWithButton(ctx, chatID, msgChooseEdit, keyboard)
+		case "check:end":
+			p.mu.Lock()
+			delete(p.PreparingCheck, userID)
+			p.mu.Unlock()
+
+			return p.tg.SendMessage(ctx, chatID, msgCheckFinish)
+		default:
+			return p.tg.SendMessage(ctx, chatID, msgChooseButton)
+		}
+
+	case "delete_record":
+		if text == "check:DeleteCancel" {
+			var summary strings.Builder
+			fmt.Fprintf(&summary, "Отменил удаление записи 😛\n")
+
+			for i, record := range pr.records {
+				fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+			}
+
+			summary.WriteString("\n\nВыбери кнопку как хочешь изменить 🤔")
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Удалить запись", CallbackData: "check:Delete"},
+						{Text: "Изменить запись", CallbackData: "check:Edit"},
+						{Text: "Все файн", CallbackData: "check:end"},
+					},
+				},
+			}
+
+			pr.step = "choose_edit"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+		}
+
+		number, err := strconv.Atoi(text)
+		if err != nil {
+			return p.tg.SendMessage(ctx, chatID, "Напиши номер записи из списка")
+		}
+
+		index := number - 1
+		if index < 0 || index >= len(pr.records) {
+			return p.tg.SendMessage(ctx, chatID, "Такого номера нет в списке")
+		}
+
+		record := pr.records[index]
+
+		err = p.recordService.RemoveRecord(ctx, userID, record.ID)
+		if err != nil {
+			p.mu.Lock()
+			delete(p.PreparingCheck, userID)
+			p.mu.Unlock()
+
+			return p.tg.SendMessage(ctx, chatID, msgRemoveError)
+		}
+
+		var summary strings.Builder
+		fmt.Fprintf(&summary, "Удалил запись: %s - %s\n", formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+
+		if err := p.reloadCheckRecords(ctx, userID, &pr); err != nil {
+			p.mu.Lock()
+			delete(p.PreparingCheck, userID)
+			p.mu.Unlock()
+
+			return p.tg.SendMessage(ctx, chatID, msgReloadErrorDelete)
+		}
+
+		if len(pr.records) == 0 {
+			p.mu.Lock()
+			delete(p.PreparingCheck, userID)
+			p.mu.Unlock()
+
+			summary.WriteString("\nБольше записей не нашёл, если в будущем захочешь изменить другие записи восопльзуйся командой /checkrecords")
+
+			return p.tg.SendMessage(ctx, chatID, summary.String())
+		}
+
+		for i, record := range pr.records {
+			fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+		}
+
+		summary.WriteString("\nЧто-то ещё поправим или всё файн?")
+
+		keyboard := telegram.InlineKeyboardMarkup{
+			Keyboard: [][]telegram.InlineKeyboardButton{
+				{
+					{Text: "Удалить запись", CallbackData: "check:Delete"},
+					{Text: "Изменить запись", CallbackData: "check:Edit"},
+					{Text: "Все файн", CallbackData: "check:end"},
+				},
+			},
+		}
+
+		pr.step = "choose_edit"
+
+		p.mu.Lock()
+		p.PreparingCheck[userID] = pr
+		p.mu.Unlock()
+
+		return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+
+	case "edit_record":
+		if text == "check:EditCancel" {
+			var summary strings.Builder
+			fmt.Fprintf(&summary, "Отменил изменение записи 😛\n")
+
+			for i, record := range pr.records {
+				fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+			}
+
+			summary.WriteString("\n\nВыбери кнопку как хочешь изменить 🤔")
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Удалить запись", CallbackData: "check:Delete"},
+						{Text: "Изменить запись", CallbackData: "check:Edit"},
+						{Text: "Все файн", CallbackData: "check:end"},
+					},
+				},
+			}
+
+			pr.step = "choose_edit"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+		}
+
+		number, err := strconv.Atoi(text)
+		if err != nil {
+			return p.tg.SendMessage(ctx, chatID, "Напиши номер записи из списка")
+		}
+
+		index := number - 1
+		if index < 0 || index >= len(pr.records) {
+			return p.tg.SendMessage(ctx, chatID, "Такого номера нет в списке")
+		}
+
+		pr.editRecord = pr.records[index]
+		pr.editRecord.UserID = userID
+		pr.pendingRecord = pr.editRecord
+		pr.step = "choose_edit_field"
+
+		p.mu.Lock()
+		p.PreparingCheck[userID] = pr
+		p.mu.Unlock()
+
+		keyboard := telegram.InlineKeyboardMarkup{
+			Keyboard: [][]telegram.InlineKeyboardButton{
+				{
+					{Text: "Изменить время засыпания", CallbackData: "check:edit_fell_asleep"},
+					{Text: "Изменить время пробуждения", CallbackData: "check:edit_woke_up"},
+					{Text: "Отменить", CallbackData: "check:cancel"},
+				},
+			},
+		}
+
+		summary := fmt.Sprintf("%s - %s\nВыбери какую часть записи будем менять", formateSleepDate(pr.editRecord.FellAsleepAT), formateSleepDate(pr.editRecord.WokeUpAt))
+
+		return p.tg.SendMessageWithButton(ctx, chatID, summary, keyboard)
+
+	case "choose_edit_field":
+		switch text {
+		case "check:edit_fell_asleep":
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Отменить изменение", CallbackData: "check:cancelEdit"},
+					},
+				},
+			}
+
+			pr.step = "edit_fell_asleep"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, msgEditFellSleep, keyboard)
+		case "check:edit_woke_up":
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Отменить изменение", CallbackData: "check:cancelEdit"},
+					},
+				},
+			}
+
+			pr.step = "edit_woke_up"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, msgEditWokeUp, keyboard)
+		case "check:cancel":
+			var summary strings.Builder
+			fmt.Fprintf(&summary, "Отменил изменение записи 😛\n")
+
+			for i, record := range pr.records {
+				fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+			}
+
+			summary.WriteString("\n\nВыбери кнопку как хочешь изменить 🤔")
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Удалить запись", CallbackData: "check:Delete"},
+						{Text: "Изменить запись", CallbackData: "check:Edit"},
+						{Text: "Все файн", CallbackData: "check:end"},
+					},
+				},
+			}
+
+			pr.step = "choose_edit"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+		default:
+			return p.tg.SendMessage(ctx, chatID, msgChooseButton)
+		}
+
+	case "edit_fell_asleep":
+		if text == "check:cancelEdit" {
+			var summary strings.Builder
+			fmt.Fprintf(&summary, "Отменил изменение записи 😛\n")
+
+			for i, record := range pr.records {
+				fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+			}
+
+			summary.WriteString("\n\nВыбери кнопку как хочешь изменить 🤔")
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Удалить запись", CallbackData: "check:Delete"},
+						{Text: "Изменить запись", CallbackData: "check:Edit"},
+						{Text: "Все файн", CallbackData: "check:end"},
+					},
+				},
+			}
+
+			pr.pendingRecord = pr.editRecord
+			pr.step = "choose_edit"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+		}
+
+		newTime, message := parseUserTime(text)
+		if message != "" {
+			return p.tg.SendMessage(ctx, chatID, message)
+		}
+
+		pr.pendingRecord.FellAsleepAT = newTime
+
+		if message := validateSleepInterval(pr.pendingRecord.FellAsleepAT, pr.pendingRecord.WokeUpAt); message != "" {
+			return p.tg.SendMessage(ctx, chatID, message)
+		}
+
+		pr.step = "confirm_edit"
+
+		p.mu.Lock()
+		p.PreparingCheck[userID] = pr
+		p.mu.Unlock()
+
+		summary := fmt.Sprintf("Новый интервал: %s - %s\n\nСохранить?", formateSleepDate(pr.pendingRecord.FellAsleepAT), formateSleepDate(pr.pendingRecord.WokeUpAt))
+
+		keyboard := telegram.InlineKeyboardMarkup{
+			Keyboard: [][]telegram.InlineKeyboardButton{
+				{
+					{Text: "Да", CallbackData: "check:ok"},
+					{Text: "Нет", CallbackData: "check:no"},
+				},
+			},
+		}
+
+		return p.tg.SendMessageWithButton(ctx, chatID, summary, keyboard)
+
+	case "edit_woke_up":
+		if text == "check:cancelEdit" {
+			var summary strings.Builder
+			fmt.Fprintf(&summary, "Отменил изменение записи 😛\n")
+
+			for i, record := range pr.records {
+				fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+			}
+
+			summary.WriteString("\n\nВыбери кнопку как хочешь изменить 🤔")
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Удалить запись", CallbackData: "check:Delete"},
+						{Text: "Изменить запись", CallbackData: "check:Edit"},
+						{Text: "Все файн", CallbackData: "check:end"},
+					},
+				},
+			}
+
+			pr.pendingRecord = pr.editRecord
+			pr.step = "choose_edit"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+		}
+
+		newTime, message := parseUserTime(text)
+		if message != "" {
+			return p.tg.SendMessage(ctx, chatID, message)
+		}
+
+		pr.pendingRecord.WokeUpAt = newTime
+
+		if message := validateSleepInterval(pr.pendingRecord.FellAsleepAT, pr.pendingRecord.WokeUpAt); message != "" {
+			return p.tg.SendMessage(ctx, chatID, message)
+		}
+
+		pr.step = "confirm_edit"
+
+		p.mu.Lock()
+		p.PreparingCheck[userID] = pr
+		p.mu.Unlock()
+
+		summary := fmt.Sprintf("Новый интервал: %s - %s\n\nСохранить?", formateSleepDate(pr.pendingRecord.FellAsleepAT), formateSleepDate(pr.pendingRecord.WokeUpAt))
+
+		keyboard := telegram.InlineKeyboardMarkup{
+			Keyboard: [][]telegram.InlineKeyboardButton{
+				{
+					{Text: "Да", CallbackData: "check:ok"},
+					{Text: "Нет", CallbackData: "check:no"},
+				},
+			},
+		}
+
+		return p.tg.SendMessageWithButton(ctx, chatID, summary, keyboard)
+
+	case "confirm_edit":
+		switch text {
+		case "check:ok":
+			err := p.recordService.EditRecord(ctx, &pr.pendingRecord)
+			if err != nil {
+				p.mu.Lock()
+				delete(p.PreparingCheck, userID)
+				p.mu.Unlock()
+				return p.tg.SendMessage(ctx, chatID, msgEditError)
+			}
+
+			var summary strings.Builder
+			fmt.Fprintf(&summary, "Изменил запись %s - %s\n", formateSleepDate(pr.pendingRecord.FellAsleepAT), formateSleepDate(pr.pendingRecord.WokeUpAt))
+
+			err = p.reloadCheckRecords(ctx, userID, &pr)
+			if err != nil {
+				p.mu.Lock()
+				delete(p.PreparingCheck, userID)
+				p.mu.Unlock()
+
+				return p.tg.SendMessage(ctx, chatID, msgReloadErrorEdit)
+			}
+
+			for i, record := range pr.records {
+				fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+			}
+
+			summary.WriteString("\nЧто-то ещё поправим или всё файн?")
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Удалить запись", CallbackData: "check:Delete"},
+						{Text: "Изменить запись", CallbackData: "check:Edit"},
+						{Text: "Все файн", CallbackData: "check:end"},
+					},
+				},
+			}
+
+			pr.step = "choose_edit"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+		case "check:no":
+			var summary strings.Builder
+			fmt.Fprintf(&summary, "Отменил изменение записи 😛\n")
+
+			for i, record := range pr.records {
+				fmt.Fprintf(&summary, "\n%d. %s - %s", i+1, formateSleepDate(record.FellAsleepAT), formateSleepDate(record.WokeUpAt))
+			}
+
+			summary.WriteString("\n\nВыбери кнопку как хочешь изменить 🤔")
+
+			keyboard := telegram.InlineKeyboardMarkup{
+				Keyboard: [][]telegram.InlineKeyboardButton{
+					{
+						{Text: "Удалить запись", CallbackData: "check:Delete"},
+						{Text: "Изменить запись", CallbackData: "check:Edit"},
+						{Text: "Все файн", CallbackData: "check:end"},
+					},
+				},
+			}
+
+			pr.pendingRecord = pr.editRecord
+			pr.step = "choose_edit"
+
+			p.mu.Lock()
+			p.PreparingCheck[userID] = pr
+			p.mu.Unlock()
+
+			return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+		default:
+			return p.tg.SendMessage(ctx, chatID, msgChooseButton)
+		}
+
+	default:
+		return p.tg.SendMessage(ctx, chatID, msgChooseButton)
+	}
 }
 
 func (p *Processor) showConfirmation(ctx context.Context, chatID int64, sleepTime, wakeTime time.Time) error {
@@ -1164,8 +1817,6 @@ func (p *Processor) showConfirmation(ctx context.Context, chatID int64, sleepTim
 		"Проверь запись: %s - %s.\nПродолжительность сна : %d ч %d мин. Всё верно?",
 		formateSleepDate(sleepTime),
 		formateSleepDate(wakeTime),
-		// sleepTime.Format("02.01.2006 15:04"),
-		// wakeTime.Format("02.01.2006 15:04"),
 		int(duration.Hours()),
 		int(duration.Minutes())%60,
 	)
@@ -1206,6 +1857,26 @@ func (p *Processor) showConfirmationMany(ctx context.Context, chatID int64, reco
 		},
 	}
 	return p.tg.SendMessageWithButton(ctx, chatID, summary.String(), keyboard)
+}
+
+func (p *Processor) reloadCheckRecords(ctx context.Context, userID int64, pr *PreparingCheck) error {
+	var (
+		records []storage.SleepRecord
+		err     error
+	)
+
+	if pr.all {
+		records, err = p.recordService.GetAllRecords(ctx, userID)
+	} else {
+		records, err = p.recordService.GetLastRecords(ctx, userID, pr.limit)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	pr.records = records
+	return nil
 }
 
 func statPeriod(text string, now time.Time) (time.Time, time.Time, bool) {
@@ -1353,4 +2024,13 @@ func formateSleepDate(t time.Time) string {
 		t.Hour(),
 		t.Minute(),
 	)
+}
+
+func parsSleepTime(text string, loc *time.Location) (time.Time, error) {
+	t, err := time.ParseInLocation(layout, strings.TrimSpace(text), loc)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("Ожидаю дату в формате ДД.ММ.ГГГГ ЧЧ:ММ: %w", err)
+	}
+
+	return t, nil
 }
